@@ -26,6 +26,7 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="nanoGPT shakespeare_char reproduction recipe.")
     parser.add_argument("--max-iters", type=int, default=5000)
     parser.add_argument("--out-dir", default="runs/nanogpt_shakespeare_char")
+    parser.add_argument("--resume", default=None, help="Path to checkpoint (ckpt.pt) to resume from.")
     parser.add_argument("--no-compile", action="store_true")
     parser.add_argument("--manual-attn", action="store_true", help="Use explicit Q@K^T attention.")
     args = parser.parse_args()
@@ -84,6 +85,7 @@ def main() -> None:
         seed=1337,
         device=device,
         compile=not args.no_compile,
+        resume_from=args.resume,
     )
 
     optimizer_builder = AdamWBuilder(

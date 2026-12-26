@@ -53,6 +53,7 @@ class TrainConfig:
     dtype: str | None = None
     compile: bool = True
     rich_eval: bool = True
+    resume_from: str | None = None
 
 
 def get_lr(it: int, cfg: TrainConfig) -> float:
@@ -115,7 +116,7 @@ def train(
     out_path = Path(cfg.out_dir)
     out_path.mkdir(parents=True, exist_ok=True)
     metrics_path = out_path / "metrics.jsonl"
-    if metrics_path.exists():
+    if cfg.resume_from is None and metrics_path.exists():
         metrics_path.unlink()
 
     torch.manual_seed(cfg.seed)
@@ -145,14 +146,40 @@ def train(
     optimizer = optimizer_builder.build(raw_model, device_type)
     scaler = torch.amp.GradScaler(device_type, enabled=(device_type == "cuda" and dtype == "float16"))
 
+    start_iter = 0
+    best_val_loss = float("inf")
+    best_val_metrics: dict[str, float] = {}
+    best_iter = 0
+    resumed = cfg.resume_from is not None
+
+    if cfg.resume_from is not None:
+        ckpt_path = Path(cfg.resume_from)
+        if not ckpt_path.exists():
+            raise FileNotFoundError(f"Checkpoint not found: {ckpt_path}")
+        checkpoint = torch.load(ckpt_path, map_location=device, weights_only=False)
+        state_dict = {
+            k.removeprefix("_orig_mod."): v for k, v in checkpoint["model"].items()
+        }
+        raw_model.load_state_dict(state_dict)
+        optimizer.load_state_dict(checkpoint["optimizer"])
+        start_iter = int(checkpoint["iter_num"])
+        best_val_loss = float(checkpoint.get("best_val_loss", float("inf")))
+        best_val_metrics = dict(checkpoint.get("best_val_metrics", {}))
+        best_iter = int(checkpoint.get("best_iter", start_iter))
+        if cfg.max_iters <= start_iter:
+            raise ValueError(
+                f"max_iters ({cfg.max_iters}) must be greater than checkpoint iter_num ({start_iter})"
+            )
+        print(
+            f"Resumed from {ckpt_path} at iter {start_iter} "
+            f"(best_val_loss={best_val_loss:.4f}, best_iter={best_iter})"
+        )
+
     run_model: nn.Module = raw_model
     if cfg.compile and device_type == "cuda":
         print("compiling model with torch.compile...")
         run_model = torch.compile(raw_model)
 
-    best_val_loss = float("inf")
-    best_val_metrics: dict[str, float] = {}
-    best_iter = 0
     last_eval: dict[str, Any] = {}
     running_mfu = -1.0
     last_grad_norm: float | None = None
@@ -161,12 +188,15 @@ def train(
     t_start = time.time()
     t0 = t_start
 
-    for iter_num in range(cfg.max_iters + 1):
+    for iter_num in range(start_iter, cfg.max_iters + 1):
         lr = get_lr(iter_num, cfg)
         for param_group in optimizer.param_groups:
             param_group["lr"] = lr
 
-        if iter_num % cfg.eval_interval == 0 or iter_num == cfg.max_iters:
+        should_eval = (
+            iter_num % cfg.eval_interval == 0 or iter_num == cfg.max_iters
+        ) and not (resumed and iter_num == start_iter)
+        if should_eval:
             eval_out = estimate_loss(run_model, loader, cfg.eval_iters, ctx, rich_eval=cfg.rich_eval)
             last_eval = eval_out
             elapsed = time.time() - t_start
@@ -213,6 +243,7 @@ def train(
                         "iter_num": iter_num,
                         "best_val_loss": best_val_loss,
                         "best_val_metrics": best_val_metrics,
+                        "best_iter": best_iter,
                         "train_config": asdict(cfg),
                         "extra_meta": extra_meta or {},
                     }
@@ -244,7 +275,7 @@ def train(
         if iter_num % cfg.log_interval == 0:
             lossf = loss.item() * cfg.gradient_accumulation_steps
             tok_s = tokens_per_iter / max(dt, 1e-6)
-            if iter_num >= 5:
+            if iter_num >= start_iter + 5:
                 mfu = raw_model.estimate_mfu(cfg.batch_size * cfg.gradient_accumulation_steps, dt)
                 running_mfu = mfu if running_mfu < 0 else 0.9 * running_mfu + 0.1 * mfu
             gn_str = f", gnorm {last_grad_norm:.2f}" if last_grad_norm is not None else ""
@@ -299,6 +330,7 @@ def main() -> None:
     parser.add_argument("--out-dir", default="runs/smoke")
     parser.add_argument("--max-iters", type=int, default=20)
     parser.add_argument("--no-compile", action="store_true")
+    parser.add_argument("--resume", default=None, help="Path to checkpoint (ckpt.pt) to resume from.")
     args = parser.parse_args()
 
     device = default_device()
@@ -326,6 +358,7 @@ def main() -> None:
             warmup_iters=2,
             compile=False,
             device=device,
+            resume_from=args.resume,
         )
     else:
         model_cfg = GPTConfig(
@@ -342,6 +375,7 @@ def main() -> None:
             dataset="shakespeare_char",
             compile=not args.no_compile,
             device=device,
+            resume_from=args.resume,
         )
 
     loader = MemmapLoader(data_dir, train_cfg.block_size, train_cfg.batch_size, device)

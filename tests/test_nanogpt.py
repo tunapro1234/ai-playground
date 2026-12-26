@@ -1,12 +1,15 @@
+import json
 import math
 import tempfile
 import unittest
 from pathlib import Path
 
+import numpy as np
 import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
+from ai_playground.data import MemmapLoader
 from ai_playground.lib.attention import CausalSelfAttention
 from ai_playground.lib.losses import CrossEntropyLoss, compute_lm_metrics
 from ai_playground.lib.mlp.gelu_mlp import gelu
@@ -14,7 +17,7 @@ from ai_playground.lib.norms import LayerNorm
 from ai_playground.lib.optimizers import AdamWBuilder, ExplicitAdamW
 from ai_playground.lib.tokenizers import CharTokenizer, GPT2BPETokenizer
 from ai_playground.models import GPT, GPTConfig
-from ai_playground.train import TrainConfig, get_lr
+from ai_playground.train import TrainConfig, get_lr, train
 
 
 class NanoGPTParityTest(unittest.TestCase):
@@ -155,6 +158,130 @@ class NanoGPTParityTest(unittest.TestCase):
         self.assertAlmostEqual(get_lr(100, cfg), 1e-3)
         self.assertAlmostEqual(get_lr(5000, cfg), 1e-4)
         self.assertAlmostEqual(get_lr(6000, cfg), 1e-4)
+
+    def test_train_resume_from_checkpoint(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            data_dir = root / "data"
+            out_dir = root / "run"
+            data_dir.mkdir()
+
+            rng = np.random.default_rng(0)
+            vocab_size = 32
+            block_size = 16
+            rng.integers(0, vocab_size, size=512, dtype=np.uint16).tofile(data_dir / "train.bin")
+            rng.integers(0, vocab_size, size=256, dtype=np.uint16).tofile(data_dir / "val.bin")
+
+            model_cfg = GPTConfig(
+                vocab_size=vocab_size,
+                block_size=block_size,
+                n_layer=2,
+                n_head=2,
+                n_embd=32,
+                dropout=0.0,
+                bias=False,
+            )
+            loader = MemmapLoader(data_dir=data_dir, block_size=block_size, batch_size=4, device="cpu")
+            opt_builder = AdamWBuilder(learning_rate=1e-3, weight_decay=0.1, verbose=False)
+
+            cfg_part1 = TrainConfig(
+                out_dir=str(out_dir),
+                dataset="synthetic",
+                eval_interval=2,
+                eval_iters=2,
+                log_interval=2,
+                always_save_checkpoint=True,
+                batch_size=4,
+                block_size=block_size,
+                learning_rate=1e-3,
+                max_iters=4,
+                warmup_iters=1,
+                lr_decay_iters=8,
+                min_lr=1e-4,
+                seed=123,
+                device="cpu",
+                dtype="float32",
+                compile=False,
+            )
+            summary1 = train(GPT(model_cfg, verbose=False), loader, opt_builder, cfg_part1)
+            ckpt_path = out_dir / "ckpt.pt"
+            metrics_path = out_dir / "metrics.jsonl"
+            self.assertTrue(ckpt_path.exists())
+            self.assertEqual(summary1["max_iters"], 4)
+
+            ckpt1 = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+            self.assertEqual(ckpt1["iter_num"], 4)
+            self.assertIn("best_iter", ckpt1)
+            self.assertTrue(ckpt1["optimizer"]["state"])
+            for state in ckpt1["optimizer"]["state"].values():
+                self.assertEqual(state["step"], 4)
+
+            lines_part1 = metrics_path.read_text(encoding="utf-8").splitlines()
+            iters_part1 = [json.loads(line)["iter"] for line in lines_part1]
+            self.assertEqual(iters_part1, [0, 2, 4])
+
+            # Guard against resuming with max_iters <= checkpoint iter_num
+            cfg_invalid = TrainConfig(
+                out_dir=str(out_dir),
+                dataset="synthetic",
+                eval_interval=2,
+                eval_iters=2,
+                log_interval=2,
+                always_save_checkpoint=True,
+                batch_size=4,
+                block_size=block_size,
+                max_iters=4,
+                warmup_iters=1,
+                lr_decay_iters=8,
+                device="cpu",
+                dtype="float32",
+                compile=False,
+                resume_from=str(ckpt_path),
+            )
+            with self.assertRaises(ValueError):
+                train(GPT(model_cfg, verbose=False), loader, opt_builder, cfg_invalid)
+
+            # Resume from iter 4 up to iter 8 (also verify _orig_mod. prefix stripping)
+            prefixed_ckpt_path = root / "ckpt_compiled.pt"
+            prefixed_ckpt = dict(ckpt1)
+            prefixed_ckpt["model"] = {f"_orig_mod.{k}": v for k, v in ckpt1["model"].items()}
+            torch.save(prefixed_ckpt, prefixed_ckpt_path)
+
+            cfg_part2 = TrainConfig(
+                out_dir=str(out_dir),
+                dataset="synthetic",
+                eval_interval=2,
+                eval_iters=2,
+                log_interval=2,
+                always_save_checkpoint=True,
+                batch_size=4,
+                block_size=block_size,
+                learning_rate=1e-3,
+                max_iters=8,
+                warmup_iters=1,
+                lr_decay_iters=8,
+                min_lr=1e-4,
+                seed=123,
+                device="cpu",
+                dtype="float32",
+                compile=False,
+                resume_from=str(prefixed_ckpt_path),
+            )
+            summary2 = train(GPT(model_cfg, verbose=False), loader, opt_builder, cfg_part2)
+            self.assertEqual(summary2["max_iters"], 8)
+            self.assertLessEqual(summary2["best_val_loss"], summary1["best_val_loss"])
+
+            ckpt2 = torch.load(ckpt_path, map_location="cpu", weights_only=False)
+            self.assertEqual(ckpt2["iter_num"], 8)
+            self.assertEqual(ckpt2["best_iter"], summary2["best_iter"])
+            self.assertTrue(ckpt2["optimizer"]["state"])
+            for state in ckpt2["optimizer"]["state"].values():
+                self.assertEqual(state["step"], 8)
+
+            lines_part2 = metrics_path.read_text(encoding="utf-8").splitlines()
+            self.assertEqual(lines_part2[: len(lines_part1)], lines_part1)
+            iters_part2 = [json.loads(line)["iter"] for line in lines_part2]
+            self.assertEqual(iters_part2, [0, 2, 4, 6, 8])
 
 
 if __name__ == "__main__":

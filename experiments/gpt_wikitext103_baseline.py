@@ -35,6 +35,7 @@ def main() -> None:
     parser.add_argument("--eval-iters", type=int, default=40)
     parser.add_argument("--z-loss", type=float, default=1e-4)
     parser.add_argument("--out-dir", default="runs/gpt_wikitext103_baseline")
+    parser.add_argument("--resume", default=None, help="Path to checkpoint (ckpt.pt) to resume from.")
     parser.add_argument("--no-compile", action="store_true")
     parser.add_argument("--explicit-opt", action="store_true", help="Use ExplicitAdamW instead of fused.")
     args = parser.parse_args()
@@ -94,6 +95,7 @@ def main() -> None:
         device=device,
         compile=not args.no_compile,
         rich_eval=True,
+        resume_from=args.resume,
     )
 
     optimizer_builder = AdamWBuilder(
