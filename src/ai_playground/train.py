@@ -1,0 +1,312 @@
+"""Training loop, evaluation, checkpointing, and metrics logging."""
+
+from __future__ import annotations
+
+import argparse
+import json
+import math
+import time
+from contextlib import nullcontext
+from dataclasses import asdict, dataclass
+from pathlib import Path
+from typing import Any
+
+import torch
+import torch.nn as nn
+
+from ai_playground.data import MemmapLoader, prepare_dataset
+from ai_playground.lib.optimizers import AdamWBuilder, OptimizerBuilder
+from ai_playground.models import GPT, GPTConfig
+
+
+def default_device() -> str:
+    return "cuda" if torch.cuda.is_available() else "cpu"
+
+
+def default_dtype(device: str) -> str:
+    if "cuda" in device and torch.cuda.is_available():
+        return "bfloat16" if torch.cuda.is_bf16_supported() else "float16"
+    return "float32"
+
+
+@dataclass
+class TrainConfig:
+    out_dir: str = "runs/nanogpt_shakespeare_char"
+    dataset: str = "shakespeare_char"
+    eval_interval: int = 250
+    eval_iters: int = 200
+    log_interval: int = 10
+    always_save_checkpoint: bool = False
+    gradient_accumulation_steps: int = 1
+    batch_size: int = 64
+    block_size: int = 256
+    learning_rate: float = 1e-3
+    max_iters: int = 5000
+    decay_lr: bool = True
+    warmup_iters: int = 100
+    lr_decay_iters: int = 5000
+    min_lr: float = 1e-4
+    grad_clip: float = 1.0
+    seed: int = 1337
+    device: str | None = None
+    dtype: str | None = None
+    compile: bool = True
+
+
+def get_lr(it: int, cfg: TrainConfig) -> float:
+    """Linear warmup + cosine decay schedule matching nanoGPT."""
+    if not cfg.decay_lr:
+        return cfg.learning_rate
+    if it < cfg.warmup_iters:
+        return cfg.learning_rate * (it + 1) / (cfg.warmup_iters + 1)
+    if it > cfg.lr_decay_iters:
+        return cfg.min_lr
+    decay_ratio = (it - cfg.warmup_iters) / (cfg.lr_decay_iters - cfg.warmup_iters)
+    assert 0.0 <= decay_ratio <= 1.0
+    coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))
+    return cfg.min_lr + coeff * (cfg.learning_rate - cfg.min_lr)
+
+
+@torch.no_grad()
+def estimate_loss(
+    model: nn.Module,
+    loader: MemmapLoader,
+    eval_iters: int,
+    ctx: Any,
+) -> dict[str, float]:
+    out: dict[str, float] = {}
+    model.eval()
+    for split in ("train", "val"):
+        losses = torch.zeros(eval_iters)
+        for k in range(eval_iters):
+            x, y = loader.get_batch(split)
+            with ctx:
+                _, loss = model(x, y)
+            losses[k] = loss.item()
+        out[split] = float(losses.mean().item())
+    model.train()
+    return out
+
+
+def train(
+    model: GPT,
+    loader: MemmapLoader,
+    optimizer_builder: OptimizerBuilder,
+    cfg: TrainConfig,
+    extra_meta: dict[str, Any] | None = None,
+) -> dict[str, Any]:
+    device = cfg.device or default_device()
+    dtype = cfg.dtype or default_dtype(device)
+    device_type = "cuda" if "cuda" in device else "cpu"
+
+    out_path = Path(cfg.out_dir)
+    out_path.mkdir(parents=True, exist_ok=True)
+    metrics_path = out_path / "metrics.jsonl"
+    if metrics_path.exists():
+        metrics_path.unlink()
+
+    torch.manual_seed(cfg.seed)
+    if device_type == "cuda":
+        torch.cuda.manual_seed(cfg.seed)
+        torch.backends.cuda.matmul.allow_tf32 = True
+        torch.backends.cudnn.allow_tf32 = True
+
+    ptdtype = {
+        "float32": torch.float32,
+        "bfloat16": torch.bfloat16,
+        "float16": torch.float16,
+    }[dtype]
+    ctx = (
+        nullcontext()
+        if device_type == "cpu"
+        else torch.amp.autocast(device_type=device_type, dtype=ptdtype)
+    )
+
+    tokens_per_iter = cfg.gradient_accumulation_steps * cfg.batch_size * cfg.block_size
+    print(f"device={device}, dtype={dtype}, compile={cfg.compile}")
+    print(f"tokens per iteration: {tokens_per_iter:,}")
+
+    model.to(device)
+    raw_model = model
+    optimizer = optimizer_builder.build(raw_model, device_type)
+    scaler = torch.amp.GradScaler(device_type, enabled=(device_type == "cuda" and dtype == "float16"))
+
+    run_model: nn.Module = raw_model
+    if cfg.compile and device_type == "cuda":
+        print("compiling model with torch.compile...")
+        run_model = torch.compile(raw_model)
+
+    best_val_loss = float("inf")
+    best_iter = 0
+    last_eval: dict[str, float] = {}
+    running_mfu = -1.0
+
+    x, y = loader.get_batch("train")
+    t_start = time.time()
+    t0 = t_start
+
+    for iter_num in range(cfg.max_iters + 1):
+        lr = get_lr(iter_num, cfg)
+        for param_group in optimizer.param_groups:
+            param_group["lr"] = lr
+
+        if iter_num % cfg.eval_interval == 0 or iter_num == cfg.max_iters:
+            losses = estimate_loss(run_model, loader, cfg.eval_iters, ctx)
+            last_eval = losses
+            elapsed = time.time() - t_start
+            print(
+                f"step {iter_num}: train loss {losses['train']:.4f}, "
+                f"val loss {losses['val']:.4f}, lr {lr:.6f}, elapsed {elapsed:.1f}s"
+            )
+            record = {
+                "iter": iter_num,
+                "train_loss": losses["train"],
+                "val_loss": losses["val"],
+                "lr": lr,
+                "elapsed_sec": round(elapsed, 2),
+                "mfu_pct": round(running_mfu * 100.0, 2) if running_mfu >= 0 else None,
+            }
+            with open(metrics_path, "a", encoding="utf-8") as f:
+                f.write(json.dumps(record) + "\n")
+
+            if losses["val"] < best_val_loss or cfg.always_save_checkpoint:
+                if losses["val"] < best_val_loss:
+                    best_val_loss = losses["val"]
+                    best_iter = iter_num
+                if iter_num > 0:
+                    checkpoint = {
+                        "model": raw_model.state_dict(),
+                        "optimizer": optimizer.state_dict(),
+                        "model_args": asdict(raw_model.config),
+                        "iter_num": iter_num,
+                        "best_val_loss": best_val_loss,
+                        "train_config": asdict(cfg),
+                        "extra_meta": extra_meta or {},
+                    }
+                    torch.save(checkpoint, out_path / "ckpt.pt")
+
+        if iter_num == cfg.max_iters:
+            break
+
+        for _ in range(cfg.gradient_accumulation_steps):
+            with ctx:
+                _, loss = run_model(x, y)
+                loss = loss / cfg.gradient_accumulation_steps
+            x, y = loader.get_batch("train")
+            scaler.scale(loss).backward()
+
+        if cfg.grad_clip != 0.0:
+            scaler.unscale_(optimizer)
+            torch.nn.utils.clip_grad_norm_(run_model.parameters(), cfg.grad_clip)
+
+        scaler.step(optimizer)
+        scaler.update()
+        optimizer.zero_grad(set_to_none=True)
+
+        t1 = time.time()
+        dt = t1 - t0
+        t0 = t1
+
+        if iter_num % cfg.log_interval == 0:
+            lossf = loss.item() * cfg.gradient_accumulation_steps
+            if iter_num >= 5:
+                mfu = raw_model.estimate_mfu(cfg.batch_size * cfg.gradient_accumulation_steps, dt)
+                running_mfu = mfu if running_mfu < 0 else 0.9 * running_mfu + 0.1 * mfu
+            print(
+                f"iter {iter_num}: loss {lossf:.4f}, time {dt * 1000:.2f}ms, "
+                f"mfu {running_mfu * 100:.2f}%"
+            )
+
+    total_sec = time.time() - t_start
+    summary = {
+        "out_dir": cfg.out_dir,
+        "dataset": cfg.dataset,
+        "device": device,
+        "gpu_name": torch.cuda.get_device_name(0) if device_type == "cuda" else "cpu",
+        "dtype": dtype,
+        "compiled": cfg.compile and device_type == "cuda",
+        "num_params_non_emb": raw_model.get_num_params(non_embedding=True),
+        "num_params_total": raw_model.get_num_params(non_embedding=False),
+        "max_iters": cfg.max_iters,
+        "tokens_seen": cfg.max_iters * tokens_per_iter,
+        "best_val_loss": best_val_loss,
+        "best_iter": best_iter,
+        "final_train_loss": last_eval.get("train"),
+        "final_val_loss": last_eval.get("val"),
+        "total_time_sec": round(total_sec, 2),
+        "model_config": asdict(raw_model.config),
+        "train_config": asdict(cfg),
+        "extra_meta": extra_meta or {},
+    }
+    with open(out_path / "summary.json", "w", encoding="utf-8") as f:
+        json.dump(summary, f, indent=2)
+    print(
+        f"Done in {total_sec:.1f}s | best val loss: {best_val_loss:.4f} (iter {best_iter}) "
+        f"| final train: {last_eval.get('train', 0):.4f}, val: {last_eval.get('val', 0):.4f}"
+    )
+    return summary
+
+
+def main() -> None:
+    parser = argparse.ArgumentParser(description="Train ai-playground GPT baseline.")
+    parser.add_argument("--smoke", action="store_true", help="Fast sanity-check run.")
+    parser.add_argument("--out-dir", default="runs/smoke")
+    parser.add_argument("--max-iters", type=int, default=20)
+    parser.add_argument("--no-compile", action="store_true")
+    args = parser.parse_args()
+
+    device = default_device()
+    data_dir, tokenizer = prepare_dataset("shakespeare_char")
+    if args.smoke:
+        model_cfg = GPTConfig(
+            vocab_size=tokenizer.vocab_size,
+            block_size=64,
+            n_layer=2,
+            n_head=2,
+            n_embd=64,
+            dropout=0.0,
+            bias=False,
+        )
+        train_cfg = TrainConfig(
+            out_dir=args.out_dir,
+            dataset="shakespeare_char",
+            eval_interval=10,
+            eval_iters=5,
+            log_interval=5,
+            batch_size=16,
+            block_size=64,
+            max_iters=args.max_iters,
+            lr_decay_iters=args.max_iters,
+            warmup_iters=2,
+            compile=False,
+            device=device,
+        )
+    else:
+        model_cfg = GPTConfig(
+            vocab_size=tokenizer.vocab_size,
+            block_size=256,
+            n_layer=6,
+            n_head=6,
+            n_embd=384,
+            dropout=0.2,
+            bias=False,
+        )
+        train_cfg = TrainConfig(
+            out_dir="runs/nanogpt_shakespeare_char",
+            dataset="shakespeare_char",
+            compile=not args.no_compile,
+            device=device,
+        )
+
+    loader = MemmapLoader(data_dir, train_cfg.block_size, train_cfg.batch_size, device)
+    model = GPT(model_cfg)
+    opt_builder = AdamWBuilder(
+        learning_rate=train_cfg.learning_rate,
+        weight_decay=1e-1,
+        betas=(0.9, 0.99),
+    )
+    train(model, loader, opt_builder, train_cfg)
+
+
+if __name__ == "__main__":
+    main()
