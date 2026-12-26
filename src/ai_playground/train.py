@@ -1,4 +1,4 @@
-"""Training loop, evaluation, checkpointing, and metrics logging."""
+"""Training loop, inspectable evaluation diagnostics, checkpointing, and logging."""
 
 from __future__ import annotations
 
@@ -15,6 +15,7 @@ import torch
 import torch.nn as nn
 
 from ai_playground.data import MemmapLoader, prepare_dataset
+from ai_playground.lib.losses import compute_lm_metrics
 from ai_playground.lib.optimizers import AdamWBuilder, OptimizerBuilder
 from ai_playground.models import GPT, GPTConfig
 
@@ -51,6 +52,7 @@ class TrainConfig:
     device: str | None = None
     dtype: str | None = None
     compile: bool = True
+    rich_eval: bool = True
 
 
 def get_lr(it: int, cfg: TrainConfig) -> float:
@@ -73,17 +75,28 @@ def estimate_loss(
     loader: MemmapLoader,
     eval_iters: int,
     ctx: Any,
-) -> dict[str, float]:
-    out: dict[str, float] = {}
+    rich_eval: bool = True,
+) -> dict[str, Any]:
+    out: dict[str, Any] = {}
     model.eval()
     for split in ("train", "val"):
-        losses = torch.zeros(eval_iters)
-        for k in range(eval_iters):
+        loss_sum = 0.0
+        diag_sums: dict[str, float] = {}
+        for _ in range(eval_iters):
             x, y = loader.get_batch(split)
             with ctx:
-                _, loss = model(x, y)
-            losses[k] = loss.item()
-        out[split] = float(losses.mean().item())
+                logits, loss = model(x, y)
+            loss_sum += loss.item()
+            if rich_eval and split == "val":
+                m = compute_lm_metrics(logits, y, bytes_per_token=loader.bytes_per_token)
+                for k, v in m.items():
+                    diag_sums[k] = diag_sums.get(k, 0.0) + v
+        out[split] = loss_sum / eval_iters
+        if rich_eval and split == "val" and diag_sums:
+            val_diag = {k: v / eval_iters for k, v in diag_sums.items()}
+            # Recompute perplexity from mean CE loss (exp(mean(ce)) rather than mean(exp(ce)))
+            val_diag["ppl"] = math.exp(min(val_diag["ce_loss"], 20.0))
+            out["val_metrics"] = val_diag
     model.train()
     return out
 
@@ -108,6 +121,7 @@ def train(
     torch.manual_seed(cfg.seed)
     if device_type == "cuda":
         torch.cuda.manual_seed(cfg.seed)
+        torch.cuda.reset_peak_memory_stats()
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
 
@@ -137,9 +151,11 @@ def train(
         run_model = torch.compile(raw_model)
 
     best_val_loss = float("inf")
+    best_val_metrics: dict[str, float] = {}
     best_iter = 0
-    last_eval: dict[str, float] = {}
+    last_eval: dict[str, Any] = {}
     running_mfu = -1.0
+    last_grad_norm: float | None = None
 
     x, y = loader.get_batch("train")
     t_start = time.time()
@@ -151,17 +167,32 @@ def train(
             param_group["lr"] = lr
 
         if iter_num % cfg.eval_interval == 0 or iter_num == cfg.max_iters:
-            losses = estimate_loss(run_model, loader, cfg.eval_iters, ctx)
-            last_eval = losses
+            eval_out = estimate_loss(run_model, loader, cfg.eval_iters, ctx, rich_eval=cfg.rich_eval)
+            last_eval = eval_out
             elapsed = time.time() - t_start
-            print(
-                f"step {iter_num}: train loss {losses['train']:.4f}, "
-                f"val loss {losses['val']:.4f}, lr {lr:.6f}, elapsed {elapsed:.1f}s"
+            vm: dict[str, float] = eval_out.get("val_metrics", {})
+
+            msg = (
+                f"step {iter_num}: train {eval_out['train']:.4f}, "
+                f"val {eval_out['val']:.4f}"
             )
-            record = {
+            if vm:
+                bpb_str = f", bpb {vm['bpb']:.4f}" if "bpb" in vm else ""
+                msg += (
+                    f" (ce {vm['ce_loss']:.4f}, ppl {vm['ppl']:.2f}{bpb_str}, "
+                    f"top1 {vm['top1_acc'] * 100:.1f}%, top5 {vm['top5_acc'] * 100:.1f}%, "
+                    f"H {vm['entropy']:.2f}, logZ^2 {vm['mean_log_z_sq']:.2f})"
+                )
+            msg += f", lr {lr:.6f}, elapsed {elapsed:.1f}s"
+            print(msg)
+
+            record: dict[str, Any] = {
                 "iter": iter_num,
-                "train_loss": losses["train"],
-                "val_loss": losses["val"],
+                "tokens_seen": iter_num * tokens_per_iter,
+                "train_loss": eval_out["train"],
+                "val_loss": eval_out["val"],
+                "val_metrics": vm,
+                "grad_norm": round(last_grad_norm, 4) if last_grad_norm is not None else None,
                 "lr": lr,
                 "elapsed_sec": round(elapsed, 2),
                 "mfu_pct": round(running_mfu * 100.0, 2) if running_mfu >= 0 else None,
@@ -169,9 +200,10 @@ def train(
             with open(metrics_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record) + "\n")
 
-            if losses["val"] < best_val_loss or cfg.always_save_checkpoint:
-                if losses["val"] < best_val_loss:
-                    best_val_loss = losses["val"]
+            if eval_out["val"] < best_val_loss or cfg.always_save_checkpoint:
+                if eval_out["val"] < best_val_loss:
+                    best_val_loss = eval_out["val"]
+                    best_val_metrics = vm
                     best_iter = iter_num
                 if iter_num > 0:
                     checkpoint = {
@@ -180,6 +212,7 @@ def train(
                         "model_args": asdict(raw_model.config),
                         "iter_num": iter_num,
                         "best_val_loss": best_val_loss,
+                        "best_val_metrics": best_val_metrics,
                         "train_config": asdict(cfg),
                         "extra_meta": extra_meta or {},
                     }
@@ -197,7 +230,8 @@ def train(
 
         if cfg.grad_clip != 0.0:
             scaler.unscale_(optimizer)
-            torch.nn.utils.clip_grad_norm_(run_model.parameters(), cfg.grad_clip)
+            grad_norm = torch.nn.utils.clip_grad_norm_(run_model.parameters(), cfg.grad_clip)
+            last_grad_norm = float(grad_norm.item())
 
         scaler.step(optimizer)
         scaler.update()
@@ -209,20 +243,29 @@ def train(
 
         if iter_num % cfg.log_interval == 0:
             lossf = loss.item() * cfg.gradient_accumulation_steps
+            tok_s = tokens_per_iter / max(dt, 1e-6)
             if iter_num >= 5:
                 mfu = raw_model.estimate_mfu(cfg.batch_size * cfg.gradient_accumulation_steps, dt)
                 running_mfu = mfu if running_mfu < 0 else 0.9 * running_mfu + 0.1 * mfu
+            gn_str = f", gnorm {last_grad_norm:.2f}" if last_grad_norm is not None else ""
             print(
-                f"iter {iter_num}: loss {lossf:.4f}, time {dt * 1000:.2f}ms, "
-                f"mfu {running_mfu * 100:.2f}%"
+                f"iter {iter_num}: loss {lossf:.4f}{gn_str}, "
+                f"time {dt * 1000:.1f}ms, {tok_s:,.0f} tok/s, mfu {running_mfu * 100:.2f}%"
             )
 
     total_sec = time.time() - t_start
+    peak_vram_mb = (
+        round(torch.cuda.max_memory_allocated() / (1024 * 1024), 1)
+        if device_type == "cuda"
+        else None
+    )
     summary = {
         "out_dir": cfg.out_dir,
         "dataset": cfg.dataset,
+        "bytes_per_token": loader.bytes_per_token,
         "device": device,
         "gpu_name": torch.cuda.get_device_name(0) if device_type == "cuda" else "cpu",
+        "peak_vram_mb": peak_vram_mb,
         "dtype": dtype,
         "compiled": cfg.compile and device_type == "cuda",
         "num_params_non_emb": raw_model.get_num_params(non_embedding=True),
@@ -230,9 +273,11 @@ def train(
         "max_iters": cfg.max_iters,
         "tokens_seen": cfg.max_iters * tokens_per_iter,
         "best_val_loss": best_val_loss,
+        "best_val_metrics": best_val_metrics,
         "best_iter": best_iter,
         "final_train_loss": last_eval.get("train"),
         "final_val_loss": last_eval.get("val"),
+        "final_val_metrics": last_eval.get("val_metrics", {}),
         "total_time_sec": round(total_sec, 2),
         "model_config": asdict(raw_model.config),
         "train_config": asdict(cfg),
@@ -241,8 +286,9 @@ def train(
     with open(out_path / "summary.json", "w", encoding="utf-8") as f:
         json.dump(summary, f, indent=2)
     print(
-        f"Done in {total_sec:.1f}s | best val loss: {best_val_loss:.4f} (iter {best_iter}) "
-        f"| final train: {last_eval.get('train', 0):.4f}, val: {last_eval.get('val', 0):.4f}"
+        f"Done in {total_sec:.1f}s | peak VRAM: {peak_vram_mb} MB | "
+        f"best val loss: {best_val_loss:.4f} (iter {best_iter}) | "
+        f"final train: {last_eval.get('train', 0):.4f}, val: {last_eval.get('val', 0):.4f}"
     )
     return summary
 
