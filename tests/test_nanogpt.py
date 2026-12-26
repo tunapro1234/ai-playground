@@ -4,10 +4,14 @@ import unittest
 from pathlib import Path
 
 import torch
+import torch.nn as nn
+import torch.nn.functional as F
 
 from ai_playground.lib.attention import CausalSelfAttention
+from ai_playground.lib.losses import CrossEntropyLoss, compute_lm_metrics
+from ai_playground.lib.mlp.gelu_mlp import gelu
 from ai_playground.lib.norms import LayerNorm
-from ai_playground.lib.optimizers import AdamWBuilder
+from ai_playground.lib.optimizers import AdamWBuilder, ExplicitAdamW
 from ai_playground.lib.tokenizers import CharTokenizer, GPT2BPETokenizer
 from ai_playground.models import GPT, GPTConfig
 from ai_playground.train import TrainConfig, get_lr
@@ -33,13 +37,61 @@ class NanoGPTParityTest(unittest.TestCase):
         text = "First Citizen: Before we proceed any further, hear me speak."
         self.assertEqual(tok.decode(tok.encode(text)), text)
 
-    def test_layernorm_manual_matches_functional(self) -> None:
+    def test_explicit_layernorm_matches_functional(self) -> None:
         torch.manual_seed(0)
         x = torch.randn(2, 8, 32)
-        ln_fast = LayerNorm(32, bias=False, manual=False)
-        ln_manual = LayerNorm(32, bias=False, manual=True)
-        ln_manual.load_state_dict(ln_fast.state_dict())
-        self.assertTrue(torch.allclose(ln_fast(x), ln_manual(x), atol=1e-5))
+        ln_explicit = LayerNorm(32, bias=False, use_fused=False)
+        ln_fused = LayerNorm(32, bias=False, use_fused=True)
+        ln_fused.load_state_dict(ln_explicit.state_dict())
+        self.assertTrue(torch.allclose(ln_explicit(x), ln_fused(x), atol=1e-5))
+
+    def test_explicit_gelu_matches_pytorch(self) -> None:
+        torch.manual_seed(0)
+        x = torch.randn(4, 16)
+        self.assertTrue(torch.allclose(gelu(x), F.gelu(x), atol=1e-6))
+
+    def test_explicit_cross_entropy_and_metrics_match_pytorch(self) -> None:
+        torch.manual_seed(0)
+        logits = torch.randn(2, 12, 50, requires_grad=True)
+        targets = torch.randint(0, 50, (2, 12))
+        targets[0, -1] = -1
+
+        ce_explicit = CrossEntropyLoss(ignore_index=-1, use_fused=False)
+        ce_fused = CrossEntropyLoss(ignore_index=-1, use_fused=True)
+        loss_exp = ce_explicit(logits, targets)
+        loss_fus = ce_fused(logits, targets)
+        self.assertTrue(torch.allclose(loss_exp, loss_fus, atol=1e-5))
+
+        # Label smoothing parity
+        ce_ls_exp = CrossEntropyLoss(ignore_index=-1, label_smoothing=0.1, use_fused=False)
+        ce_ls_fus = CrossEntropyLoss(ignore_index=-1, label_smoothing=0.1, use_fused=True)
+        self.assertTrue(torch.allclose(ce_ls_exp(logits, targets), ce_ls_fus(logits, targets), atol=1e-5))
+
+        # z-loss adds strictly positive penalty when log_Z != 0
+        ce_z = CrossEntropyLoss(ignore_index=-1, z_loss_weight=1e-4, use_fused=False)
+        self.assertGreater(ce_z(logits, targets).item(), loss_exp.item())
+
+        # Inspectable diagnostics
+        metrics = compute_lm_metrics(logits.detach(), targets, ignore_index=-1, bytes_per_token=4.0)
+        self.assertAlmostEqual(metrics["ce_loss"], loss_fus.item(), places=5)
+        self.assertAlmostEqual(metrics["ppl"], math.exp(metrics["ce_loss"]), places=4)
+        self.assertAlmostEqual(metrics["bpb"], metrics["ce_loss"] / (math.log(2.0) * 4.0), places=5)
+        self.assertGreaterEqual(metrics["top5_acc"], metrics["top1_acc"])
+        self.assertGreater(metrics["entropy"], 0.0)
+
+    def test_explicit_adamw_matches_pytorch_adamw(self) -> None:
+        torch.manual_seed(7)
+        p1 = nn.Parameter(torch.randn(16, 16))
+        p2 = nn.Parameter(p1.detach().clone())
+        opt_exp = ExplicitAdamW([p1], lr=1e-2, betas=(0.9, 0.99), weight_decay=0.1)
+        opt_ref = torch.optim.AdamW([p2], lr=1e-2, betas=(0.9, 0.99), weight_decay=0.1)
+        for _ in range(5):
+            g = torch.randn_like(p1)
+            p1.grad = g.clone()
+            p2.grad = g.clone()
+            opt_exp.step()
+            opt_ref.step()
+        self.assertTrue(torch.allclose(p1, p2, atol=1e-6))
 
     def test_attention_manual_matches_flash(self) -> None:
         torch.manual_seed(0)
@@ -53,7 +105,6 @@ class NanoGPTParityTest(unittest.TestCase):
         self.assertTrue(torch.allclose(attn_flash(x), attn_manual(x), atol=1e-5))
 
     def test_gpt_param_count_and_weight_tying_match_nanogpt(self) -> None:
-        # Exact shakespeare_char config: 6 layers, 6 heads, 384 embd, 256 ctx, 65 vocab, bias=False
         cfg = GPTConfig(
             vocab_size=65,
             block_size=256,
@@ -64,22 +115,10 @@ class NanoGPTParityTest(unittest.TestCase):
             bias=False,
         )
         model = GPT(cfg, verbose=False)
-        # Weight tying check
         self.assertIs(model.lm_head.weight, model.embedding.token_embedding_weight)
-
-        # Exact expected parameter count matching karpathy/nanoGPT:
-        # wte (tied with lm_head): 65 * 384 = 24,960
-        # wpe: 256 * 384 = 98,304 (excluded from non-embedding count)
-        # per block (bias=False):
-        #   ln_1: 384, c_attn: 384 * 1152 = 442,368, c_proj: 384 * 384 = 147,456
-        #   ln_2: 384, c_fc: 384 * 1536 = 589,824, c_proj: 1536 * 384 = 589,824
-        #   block total = 1,770,240
-        # 6 blocks = 10,621,440; ln_f = 384
-        # non-embedding total = 24,960 + 10,621,440 + 384 = 10,646,784
         self.assertEqual(model.get_num_params(non_embedding=True), 10_646_784)
         self.assertEqual(model.get_num_params(non_embedding=False), 10_646_784 + 98_304)
 
-        # Residual c_proj init std check (0.02 / sqrt(2 * 6) ≈ 0.00577)
         expected_std = 0.02 / math.sqrt(2 * cfg.n_layer)
         proj_std = model.blocks[0].mlp.c_proj.weight.std().item()
         self.assertAlmostEqual(proj_std, expected_std, delta=0.002)
@@ -94,11 +133,11 @@ class NanoGPTParityTest(unittest.TestCase):
         logits, loss = model(x, y)
         self.assertEqual(logits.shape, (2, 16, 32))
         self.assertIsNotNone(loss)
-        # Untrained cross-entropy loss near ln(32) ≈ 3.47
         self.assertGreater(loss.item(), 2.5)
         self.assertLess(loss.item(), 4.5)
 
         opt = AdamWBuilder(learning_rate=1e-3, weight_decay=0.1, verbose=False).build(model, "cpu")
+        self.assertIsInstance(opt, ExplicitAdamW)
         self.assertEqual(len(opt.param_groups), 2)
         self.assertEqual(opt.param_groups[0]["weight_decay"], 0.1)
         self.assertEqual(opt.param_groups[1]["weight_decay"], 0.0)

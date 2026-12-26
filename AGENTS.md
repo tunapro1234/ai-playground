@@ -1,23 +1,30 @@
-# AGENTS.md — Ajan Çalışma Kuralları
+# AGENTS.md — Agent Behavioral Rules
 
-## Temel İlkeler
-- **İzinsiz özellik ekleme:** Kullanıcı açıkça istemeden yeni özellik, dosya veya soyutlama ekleme. Önce sor veya seçenek sun.
-- **Öğrenme odaklı yaklaşım:** Bu proje öğrenme alanıdır. Bir seçeneği doğrudan dayatmak yerine **avantaj ve dezavantajlarını** açıkça göstererek karar verdir.
-- **Şeffaflık ve yalınlık:** Yapıları olabildiğince açık ve göz önünde tut. Kara kutu kütüphaneler yerine okunabilir, incelenebilir ve değiştirilebilir kod yaz. Gereksiz şişkinlikten kaçın.
-- **Kod yazımı:** Kodları ajan yazar; kullanıcı okuyup inceleyerek, soru sorarak ve değişiklik isteyerek ilerler.
+## 1. Record Rules First
+- Whenever the user states a rule, constraint, or working preference, record it in `AGENTS.md` immediately, verify, commit, and push.
 
-## Test, Commit ve Push Akışı
-- **Önce test et:** Eklenen veya değiştirilen her şeyi çalıştırıp doğrula (import, birim testi, smoke test vb.).
-- **Sorun yoksa commit + push:** Her anlamlı değişiklik testten geçtikten sonra commit'lenir ve `origin/master` dalına push'lanır (`tunapro1234/ai-playground`, public).
-- **Geçmişi koru:** 2020'den gelen eski commit geçmişi (`156a5dc` .. `0c0e1be`) bozulmaz, force-push / history rewrite yapılmaz.
-- **Lisans:** `MIT + NO CLAUDE License (MITNC-1.0)` (`LICENSE`) değiştirilmeden korunur.
-- Büyük veri dosyaları (`data/*`) ve eğitim çıktıları (`runs/*`, `*.pt`, `*.bin`) git'e eklenmez.
-- Not: Bu ortamda `HOME` alt dizine yönlendirilmiş olabileceğinden `git`/`gh` komutlarında gerektiğinde `HOME=/home/tuna` kullanılır.
+## 2. Language Policy
+- **English only in the repository:** All code, identifiers, comments, docstrings, documentation (`*.md`), experiment configs, logs, and commit messages must be written strictly in English. No Turkish text or identifiers anywhere in the repo (excluding untouched historical files under `legacy/2020/`).
 
-## Compute & Ortam Kuralları
-- **AWS:** Kullanıcı açıkça istemedikçe yeni makine açma veya durdurulmuş makine başlatma.
-- Tüm sık kullanılan komutlar `Makefile` üzerinden hızlıca çalıştırılabilir olmalı.
+## 3. Code Transparency & Explicit Implementations
+- **Keep operations explicit in our own code:** Prefer clear, readable, self-contained implementations of algorithms and math (normalization, attention, activations, loss functions, optimizers) over opaque library abstractions so every step can be inspected and modified.
+- Where GPU speed requires fused/fast kernels (e.g., SDPA / FlashAttention or fused CUDA AdamW), keep the explicit mathematical implementation right beside it behind a clean toggle and verify numerical equivalence (`allclose`) in unit tests.
+- Keep code lean, clean, and well-structured without unnecessary boilerplate or over-abstraction.
 
-## Kimlik & Bakım
-- Mimari kararlar `ARCHITECTURE.md` dosyasında tutulur; bu dosya yalnızca ajan davranış kurallarını içerir.
-- Kullanıcı yeni bir kural söylediğinde bu dosya güncellenir, doğrulanır, commit + push yapılır.
+## 4. Learning-First Collaboration
+- **No unrequested features:** Do not add unrequested features, abstractions, or files without asking first (unless explicitly instructed to proceed on a broader milestone).
+- **Show pros and cons:** This repo is a learning playground. Present trade-offs (advantages and disadvantages) clearly instead of pushing a single opinionated choice.
+- The agent writes the code; the user inspects, questions, tweaks, and steers direction.
+
+## 5. Verification, Git, and Tagging
+- **Test before committing:** Always run unit tests (`make test`) and relevant smoke checks before committing.
+- **Commit and push every meaningful change:** Push verified changes to `origin/master` (`tunapro1234/ai-playground`, public).
+- **Preserve 2020 history:** Never rewrite or force-push the original October 2020 commits (`156a5dc`..`0c0e1be`).
+- **License:** Keep `MIT + NO CLAUDE License (MITNC-1.0)` intact in `LICENSE`.
+- Never commit large datasets (`data/*`) or training artifacts (`runs/*`, `*.pt`, `*.bin`).
+- Environment note: when `HOME` is redirected inside a managed session, pass `HOME=/home/tuna` for `git` / `gh` commands as needed.
+
+## 6. Compute & Tooling
+- **AWS:** Never launch or start any AWS instance without explicit user permission.
+- Keep all common workflows runnable through concise `Makefile` targets.
+- Keep architectural decisions in `ARCHITECTURE.md` and agent rules in `AGENTS.md`.
