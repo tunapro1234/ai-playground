@@ -72,8 +72,12 @@ def compute_lm_metrics(
     targets: torch.Tensor,
     ignore_index: int = -1,
     bytes_per_token: float | None = None,
+    chunk_size: int = 1024,
 ) -> dict[str, float]:
     """Compute inspectable LM diagnostics from raw logits and targets.
+
+    Processes tokens in chunks of `chunk_size` so float32 `(N, V)` intermediates
+    stay bounded in VRAM even for large vocabularies and batch sizes.
 
     Returns:
         ce_loss:       mean cross-entropy in nats
@@ -84,40 +88,53 @@ def compute_lm_metrics(
         entropy:       mean predictive Shannon entropy H(p) in nats
         mean_log_z_sq: mean (log Z)^2 (tracks logit magnitude drift)
     """
-    z = logits.view(-1, logits.size(-1)).float()
-    y = targets.view(-1)
-    valid = y != ignore_index
-    z = z[valid]
-    y = y[valid]
-    if z.numel() == 0:
+    flat_logits = logits.view(-1, logits.size(-1))
+    flat_targets = targets.view(-1)
+    valid_mask = flat_targets != ignore_index
+    valid_idx = valid_mask.nonzero(as_tuple=False).squeeze(-1)
+    n_valid = int(valid_idx.numel())
+    if n_valid == 0:
         return {}
 
-    max_z = z.max(dim=-1, keepdim=True).values
-    shifted = z - max_z
-    exp_z = torch.exp(shifted)
-    sum_exp = exp_z.sum(dim=-1, keepdim=True)
-    log_z = max_z.squeeze(-1) + torch.log(sum_exp.squeeze(-1))
+    k = min(5, flat_logits.size(-1))
+    ce_sum = 0.0
+    entropy_sum = 0.0
+    top1_sum = 0.0
+    top5_sum = 0.0
+    log_z_sq_sum = 0.0
 
-    target_z = z.gather(dim=-1, index=y.unsqueeze(-1)).squeeze(-1)
-    ce_loss = (log_z - target_z).mean().item()
+    for start in range(0, n_valid, chunk_size):
+        idx = valid_idx[start : start + chunk_size]
+        z = flat_logits.index_select(0, idx).float()
+        y = flat_targets.index_select(0, idx)
 
-    probs = exp_z / sum_exp
-    log_probs = shifted - torch.log(sum_exp)
-    entropy = -(probs * log_probs).sum(dim=-1).mean().item()
+        max_z = z.max(dim=-1, keepdim=True).values
+        shifted = z - max_z
+        exp_z = torch.exp(shifted)
+        sum_exp = exp_z.sum(dim=-1, keepdim=True)
+        log_sum_exp = torch.log(sum_exp)
+        log_z = max_z.squeeze(-1) + log_sum_exp.squeeze(-1)
 
-    k = min(5, z.size(-1))
-    topk = z.topk(k, dim=-1).indices
-    top1_acc = (topk[:, 0] == y).float().mean().item()
-    top5_acc = (topk == y.unsqueeze(-1)).any(dim=-1).float().mean().item()
-    mean_log_z_sq = (log_z * log_z).mean().item()
+        target_z = z.gather(dim=-1, index=y.unsqueeze(-1)).squeeze(-1)
+        ce_sum += (log_z - target_z).sum().item()
 
+        probs = exp_z / sum_exp
+        log_probs = shifted - log_sum_exp
+        entropy_sum += -(probs * log_probs).sum().item()
+
+        topk = z.topk(k, dim=-1).indices
+        top1_sum += (topk[:, 0] == y).float().sum().item()
+        top5_sum += (topk == y.unsqueeze(-1)).any(dim=-1).float().sum().item()
+        log_z_sq_sum += (log_z * log_z).sum().item()
+
+    ce_loss = ce_sum / n_valid
     metrics = {
         "ce_loss": ce_loss,
         "ppl": math.exp(min(ce_loss, 20.0)),
-        "top1_acc": top1_acc,
-        "top5_acc": top5_acc,
-        "entropy": entropy,
-        "mean_log_z_sq": mean_log_z_sq,
+        "top1_acc": top1_sum / n_valid,
+        "top5_acc": top5_sum / n_valid,
+        "entropy": entropy_sum / n_valid,
+        "mean_log_z_sq": log_z_sq_sum / n_valid,
     }
     if bytes_per_token is not None and bytes_per_token > 0.0:
         metrics["bpb"] = ce_loss / (math.log(2.0) * bytes_per_token)

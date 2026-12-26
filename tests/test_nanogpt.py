@@ -77,8 +77,13 @@ class NanoGPTParityTest(unittest.TestCase):
         ce_z = CrossEntropyLoss(ignore_index=-1, z_loss_weight=1e-4, use_fused=False)
         self.assertGreater(ce_z(logits, targets).item(), loss_exp.item())
 
-        # Inspectable diagnostics
+        # Inspectable diagnostics (and chunk invariance)
         metrics = compute_lm_metrics(logits.detach(), targets, ignore_index=-1, bytes_per_token=4.0)
+        metrics_chunked = compute_lm_metrics(
+            logits.detach(), targets, ignore_index=-1, bytes_per_token=4.0, chunk_size=7
+        )
+        for key in metrics:
+            self.assertAlmostEqual(metrics[key], metrics_chunked[key], places=4)
         self.assertAlmostEqual(metrics["ce_loss"], loss_fus.item(), places=5)
         self.assertAlmostEqual(metrics["ppl"], math.exp(metrics["ce_loss"]), places=4)
         self.assertAlmostEqual(metrics["bpb"], metrics["ce_loss"] / (math.log(2.0) * 4.0), places=5)
