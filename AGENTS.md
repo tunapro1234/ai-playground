@@ -26,5 +26,6 @@
 
 ## 6. Compute & Tooling
 - **AWS:** Never launch or start any AWS instance without explicit user permission.
+- **Training visibility (`loss-term` tmux):** Always run training commands inside the `loss-term` tmux session (create it if it does not exist) so the user can attach and watch live training output and loss curves in their terminal.
 - Keep all common workflows runnable through concise `Makefile` targets.
 - Keep architectural decisions in `ARCHITECTURE.md` and agent rules in `AGENTS.md`.
