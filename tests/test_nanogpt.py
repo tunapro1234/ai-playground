@@ -37,8 +37,11 @@ class NanoGPTParityTest(unittest.TestCase):
     def test_bpe_tokenizer_roundtrip(self) -> None:
         tok = GPT2BPETokenizer("gpt2")
         self.assertEqual(tok.vocab_size, 50257)
+        self.assertEqual(tok.eot_token, 50256)
         text = "First Citizen: Before we proceed any further, hear me speak."
         self.assertEqual(tok.decode(tok.encode(text)), text)
+        batch = tok.encode_batch([text, "Hello world!"])
+        self.assertEqual(batch, [tok.encode(text), tok.encode("Hello world!")])
 
     def test_explicit_layernorm_matches_functional(self) -> None:
         torch.manual_seed(0)
@@ -282,6 +285,59 @@ class NanoGPTParityTest(unittest.TestCase):
             self.assertEqual(lines_part2[: len(lines_part1)], lines_part1)
             iters_part2 = [json.loads(line)["iter"] for line in lines_part2]
             self.assertEqual(iters_part2, [0, 2, 4, 6, 8])
+
+    def test_periodic_snapshot_checkpoints(self) -> None:
+        with tempfile.TemporaryDirectory() as td:
+            root = Path(td)
+            data_dir = root / "data"
+            out_dir = root / "run"
+            data_dir.mkdir()
+
+            vocab_size = 32
+            block_size = 16
+            pattern = np.tile(np.arange(vocab_size, dtype=np.uint16), 32)
+            pattern.tofile(data_dir / "train.bin")
+            pattern[:256].tofile(data_dir / "val.bin")
+
+            model_cfg = GPTConfig(
+                vocab_size=vocab_size,
+                block_size=block_size,
+                n_layer=2,
+                n_head=2,
+                n_embd=32,
+                dropout=0.0,
+                bias=False,
+            )
+            loader = MemmapLoader(data_dir=data_dir, block_size=block_size, batch_size=4, device="cpu")
+            opt_builder = AdamWBuilder(learning_rate=1e-3, weight_decay=0.1, verbose=False)
+
+            cfg = TrainConfig(
+                out_dir=str(out_dir),
+                dataset="synthetic",
+                eval_interval=2,
+                eval_iters=2,
+                log_interval=2,
+                always_save_checkpoint=False,
+                save_interval=2,
+                batch_size=4,
+                block_size=block_size,
+                learning_rate=1e-3,
+                max_iters=4,
+                warmup_iters=1,
+                lr_decay_iters=4,
+                min_lr=1e-4,
+                seed=42,
+                device="cpu",
+                dtype="float32",
+                compile=False,
+            )
+            train(GPT(model_cfg, verbose=False), loader, opt_builder, cfg)
+            self.assertTrue((out_dir / "ckpt.pt").exists())
+            self.assertTrue((out_dir / "ckpt_000002.pt").exists())
+            self.assertTrue((out_dir / "ckpt_000004.pt").exists())
+            snap2 = torch.load(out_dir / "ckpt_000002.pt", map_location="cpu", weights_only=False)
+            self.assertEqual(snap2["iter_num"], 2)
+            self.assertIn("val_loss", snap2)
 
 
 if __name__ == "__main__":

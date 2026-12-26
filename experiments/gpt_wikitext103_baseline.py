@@ -33,6 +33,7 @@ def main() -> None:
     parser.add_argument("--block-size", type=int, default=512)
     parser.add_argument("--eval-interval", type=int, default=250)
     parser.add_argument("--eval-iters", type=int, default=40)
+    parser.add_argument("--save-every", type=int, default=None, help="Save periodic ckpt_XXXXXX.pt every N iters.")
     parser.add_argument("--z-loss", type=float, default=1e-4)
     parser.add_argument("--out-dir", default="runs/gpt_wikitext103_baseline")
     parser.add_argument("--resume", default=None, help="Path to checkpoint (ckpt.pt) to resume from.")
@@ -81,6 +82,7 @@ def main() -> None:
         eval_iters=args.eval_iters,
         log_interval=25,
         always_save_checkpoint=False,
+        save_interval=args.save_every,
         gradient_accumulation_steps=args.grad_accum,
         batch_size=args.batch_size,
         block_size=args.block_size,

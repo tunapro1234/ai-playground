@@ -38,6 +38,7 @@ class TrainConfig:
     eval_iters: int = 200
     log_interval: int = 10
     always_save_checkpoint: bool = False
+    save_interval: int | None = None
     gradient_accumulation_steps: int = 1
     batch_size: int = 64
     block_size: int = 256
@@ -193,8 +194,14 @@ def train(
         for param_group in optimizer.param_groups:
             param_group["lr"] = lr
 
+        should_save_periodic = (
+            cfg.save_interval is not None
+            and cfg.save_interval > 0
+            and iter_num > 0
+            and iter_num % cfg.save_interval == 0
+        )
         should_eval = (
-            iter_num % cfg.eval_interval == 0 or iter_num == cfg.max_iters
+            iter_num % cfg.eval_interval == 0 or iter_num == cfg.max_iters or should_save_periodic
         ) and not (resumed and iter_num == start_iter)
         if should_eval:
             eval_out = estimate_loss(run_model, loader, cfg.eval_iters, ctx, rich_eval=cfg.rich_eval)
@@ -230,24 +237,33 @@ def train(
             with open(metrics_path, "a", encoding="utf-8") as f:
                 f.write(json.dumps(record) + "\n")
 
-            if eval_out["val"] < best_val_loss or cfg.always_save_checkpoint:
-                if eval_out["val"] < best_val_loss:
-                    best_val_loss = eval_out["val"]
-                    best_val_metrics = vm
-                    best_iter = iter_num
-                if iter_num > 0:
-                    checkpoint = {
-                        "model": raw_model.state_dict(),
-                        "optimizer": optimizer.state_dict(),
-                        "model_args": asdict(raw_model.config),
-                        "iter_num": iter_num,
-                        "best_val_loss": best_val_loss,
-                        "best_val_metrics": best_val_metrics,
-                        "best_iter": best_iter,
-                        "train_config": asdict(cfg),
-                        "extra_meta": extra_meta or {},
-                    }
+            is_new_best = eval_out["val"] < best_val_loss
+            if is_new_best:
+                best_val_loss = eval_out["val"]
+                best_val_metrics = vm
+                best_iter = iter_num
+
+            should_save_best = (is_new_best or cfg.always_save_checkpoint) and iter_num > 0
+            if should_save_best or should_save_periodic:
+                checkpoint = {
+                    "model": raw_model.state_dict(),
+                    "optimizer": optimizer.state_dict(),
+                    "model_args": asdict(raw_model.config),
+                    "iter_num": iter_num,
+                    "best_val_loss": best_val_loss,
+                    "best_val_metrics": best_val_metrics,
+                    "best_iter": best_iter,
+                    "val_loss": eval_out["val"],
+                    "val_metrics": vm,
+                    "train_config": asdict(cfg),
+                    "extra_meta": extra_meta or {},
+                }
+                if should_save_best:
                     torch.save(checkpoint, out_path / "ckpt.pt")
+                if should_save_periodic:
+                    snap_path = out_path / f"ckpt_{iter_num:06d}.pt"
+                    torch.save(checkpoint, snap_path)
+                    print(f"saved periodic snapshot -> {snap_path}")
 
         if iter_num == cfg.max_iters:
             break

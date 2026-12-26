@@ -27,6 +27,12 @@ WIKITEXT103_TRAIN_SHARDS = [
 WIKITEXT103_VAL_SHARDS = [
     "validation-00000-of-00001.parquet",
 ]
+FINEWEB_EDU_BASE_URL = (
+    "https://huggingface.co/datasets/HuggingFaceFW/fineweb-edu/resolve/main/sample/10BT"
+)
+FINEWEB_EDU_SHARDS = [
+    "000_00000.parquet",
+]
 
 
 def download_file(url: str, dest: Path) -> Path:
@@ -34,7 +40,21 @@ def download_file(url: str, dest: Path) -> Path:
     if not dest.exists():
         print(f"Downloading {url} -> {dest}")
         tmp = dest.with_suffix(dest.suffix + ".part")
-        urllib.request.urlretrieve(url, tmp)
+        pbar: tqdm | None = None
+
+        def _reporthook(block_num: int, block_size: int, total_size: int) -> None:
+            nonlocal pbar
+            if pbar is None and total_size > 0:
+                pbar = tqdm(total=total_size, unit="B", unit_scale=True, desc=dest.name)
+            if pbar is not None:
+                downloaded = min(block_num * block_size, total_size)
+                pbar.update(max(0, downloaded - pbar.n))
+
+        try:
+            urllib.request.urlretrieve(url, tmp, reporthook=_reporthook)
+        finally:
+            if pbar is not None:
+                pbar.close()
         tmp.rename(dest)
     return dest
 
@@ -73,6 +93,71 @@ def _encode_parquet_shards(
             buf.clear()
 
     return total_tokens, total_bytes
+
+
+def _encode_parquet_split(
+    shard_paths: list[Path],
+    tokenizer: Tokenizer,
+    train_bin: Path,
+    val_bin: Path,
+    val_target_tokens: int = 2_000_000,
+    text_column: str = "text",
+) -> tuple[int, int, int]:
+    """Stream parquet documents into val.bin (first ~val_target_tokens) and train.bin.
+
+    Appends the tokenizer's EOT token between documents when available and uses
+    multithreaded batch encoding when supported by the tokenizer.
+    """
+    n_train = 0
+    n_val = 0
+    val_bytes = 0
+    train_buf: list[int] = []
+    val_buf: list[int] = []
+    flush_threshold = 2_000_000
+    eot = getattr(tokenizer, "eot_token", None)
+    encode_batch = getattr(tokenizer, "encode_batch", None)
+
+    with open(val_bin, "wb") as fval, open(train_bin, "wb") as ftrain:
+        for path in shard_paths:
+            pf = pq.ParquetFile(path)
+            pbar = tqdm(total=pf.metadata.num_rows, desc=f"Tokenizing {path.name}", unit="docs")
+            for batch in pf.iter_batches(batch_size=2048, columns=[text_column]):
+                docs = [r for r in batch.column(0).to_pylist() if r]
+                if not docs:
+                    pbar.update(len(batch))
+                    continue
+                if encode_batch is not None:
+                    encoded_docs = encode_batch(docs, num_threads=8)
+                else:
+                    encoded_docs = [tokenizer.encode(d) for d in docs]
+
+                for doc_text, ids in zip(docs, encoded_docs):
+                    if eot is not None:
+                        ids.append(eot)
+                    if n_val < val_target_tokens:
+                        val_buf.extend(ids)
+                        n_val += len(ids)
+                        val_bytes += len(doc_text.encode("utf-8"))
+                        if len(val_buf) >= flush_threshold:
+                            np.asarray(val_buf, dtype=np.uint16).tofile(fval)
+                            val_buf.clear()
+                    else:
+                        train_buf.extend(ids)
+                        n_train += len(ids)
+                        if len(train_buf) >= flush_threshold:
+                            np.asarray(train_buf, dtype=np.uint16).tofile(ftrain)
+                            train_buf.clear()
+                pbar.update(len(batch))
+            pbar.close()
+
+        if val_buf:
+            np.asarray(val_buf, dtype=np.uint16).tofile(fval)
+            val_buf.clear()
+        if train_buf:
+            np.asarray(train_buf, dtype=np.uint16).tofile(ftrain)
+            train_buf.clear()
+
+    return n_train, n_val, val_bytes
 
 
 def prepare_dataset(
@@ -130,6 +215,26 @@ def prepare_dataset(
         ]
         n_train, _ = _encode_parquet_shards(train_shards, tokenizer, train_bin)
         n_val, val_bytes = _encode_parquet_shards(val_shards, tokenizer, val_bin)
+        bytes_per_token = val_bytes / max(n_val, 1)
+        _save_meta(meta_path, tokenizer, bytes_per_token, n_train, n_val)
+        print(
+            f"Prepared {out_dir}: vocab_size={tokenizer.vocab_size:,}, "
+            f"train={n_train:,} tokens, val={n_val:,} tokens, "
+            f"bytes/token={bytes_per_token:.3f}"
+        )
+        return out_dir, tokenizer
+
+    if name == "fineweb_edu":
+        if tokenizer is None:
+            tokenizer = GPT2BPETokenizer("gpt2")
+        raw_dir = out_dir / "raw"
+        shards = [
+            download_file(f"{FINEWEB_EDU_BASE_URL}/{f}", raw_dir / f)
+            for f in FINEWEB_EDU_SHARDS
+        ]
+        n_train, n_val, val_bytes = _encode_parquet_split(
+            shards, tokenizer, train_bin, val_bin, val_target_tokens=2_000_000
+        )
         bytes_per_token = val_bytes / max(n_val, 1)
         _save_meta(meta_path, tokenizer, bytes_per_token, n_train, n_val)
         print(
@@ -231,7 +336,7 @@ def main() -> None:
     parser.add_argument(
         "--dataset",
         default="shakespeare_char",
-        choices=["shakespeare_char", "shakespeare", "wikitext103"],
+        choices=["shakespeare_char", "shakespeare", "wikitext103", "fineweb_edu"],
     )
     parser.add_argument("--data-root", default="data")
     args = parser.parse_args()

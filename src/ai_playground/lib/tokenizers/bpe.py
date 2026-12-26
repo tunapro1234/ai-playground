@@ -13,8 +13,15 @@ class GPT2BPETokenizer:
     def vocab_size(self) -> int:
         return self._enc.n_vocab
 
+    @property
+    def eot_token(self) -> int:
+        return self._enc.eot_token
+
     def encode(self, text: str) -> list[int]:
         return self._enc.encode_ordinary(text)
+
+    def encode_batch(self, texts: list[str], num_threads: int = 8) -> list[list[int]]:
+        return self._enc.encode_ordinary_batch(texts, num_threads=num_threads)
 
     def decode(self, ids: list[int]) -> str:
         return self._enc.decode(ids)
