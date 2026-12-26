@@ -1,12 +1,10 @@
-from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
 
 import torch
-import torch.nn as nn
 
 
-class Norm(nn.Module, ABC):
-    """Interface for normalization layers."""
+@runtime_checkable
+class Norm(Protocol):
+    """Soft protocol for normalization layers (matches nn.LayerNorm, nn.RMSNorm, custom norms)."""
 
-    @abstractmethod
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        ...
+    def __call__(self, x: torch.Tensor) -> torch.Tensor: ...

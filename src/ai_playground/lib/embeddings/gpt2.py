@@ -1,10 +1,7 @@
 import torch
 import torch.nn as nn
 
-from .base import Embedding
-
-
-class GPT2Embedding(Embedding):
+class GPT2Embedding(nn.Module):
     """Learned token embedding (wte) + learned absolute position embedding (wpe) + dropout."""
 
     def __init__(

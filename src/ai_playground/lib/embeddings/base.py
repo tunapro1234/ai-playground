@@ -1,20 +1,16 @@
-from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
 
 import torch
 import torch.nn as nn
 
 
-class Embedding(nn.Module, ABC):
-    """Interface for input token (+ optional position) embeddings."""
+@runtime_checkable
+class Embedding(Protocol):
+    """Soft protocol for input token (+ optional position) embeddings."""
 
-    @abstractmethod
-    def forward(self, idx: torch.Tensor) -> torch.Tensor:
-        ...
+    def __call__(self, idx: torch.Tensor) -> torch.Tensor: ...
 
     @property
-    def token_embedding_weight(self) -> nn.Parameter | None:
-        return None
+    def token_embedding_weight(self) -> nn.Parameter | None: ...
 
-    def non_tied_param_count(self) -> int:
-        """Number of position/extra embedding params excluded from GPT non-embedding count."""
-        return 0
+    def non_tied_param_count(self) -> int: ...

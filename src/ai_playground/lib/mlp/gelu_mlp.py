@@ -1,10 +1,7 @@
 import torch
 import torch.nn as nn
 
-from .base import MLP
-
-
-class GELUMLP(MLP):
+class GELUMLP(nn.Module):
     """Standard GPT-2 feed-forward block: Linear(C -> 4C) -> GELU -> Linear(4C -> C) -> Dropout."""
 
     def __init__(

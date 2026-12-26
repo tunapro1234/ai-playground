@@ -1,18 +1,13 @@
-from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
 
 
-class Tokenizer(ABC):
-    """Fixed encoder/decoder interface for all tokenizers."""
+@runtime_checkable
+class Tokenizer(Protocol):
+    """Soft encoder/decoder protocol: any object with vocab_size, encode, decode works."""
 
     @property
-    @abstractmethod
-    def vocab_size(self) -> int:
-        ...
+    def vocab_size(self) -> int: ...
 
-    @abstractmethod
-    def encode(self, text: str) -> list[int]:
-        ...
+    def encode(self, text: str) -> list[int]: ...
 
-    @abstractmethod
-    def decode(self, ids: list[int]) -> str:
-        ...
+    def decode(self, ids: list[int]) -> str: ...

@@ -2,10 +2,7 @@ from __future__ import annotations
 
 import tiktoken
 
-from .base import Tokenizer
-
-
-class GPT2BPETokenizer(Tokenizer):
+class GPT2BPETokenizer:
     """GPT-2 BPE tokenizer via tiktoken (matching nanoGPT's openwebtext/shakespeare)."""
 
     def __init__(self, encoding_name: str = "gpt2") -> None:

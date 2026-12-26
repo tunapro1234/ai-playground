@@ -34,9 +34,9 @@ ai-playground/
     └── sample.py              # Metin üretimi
 ```
 
-## Interface Yaklaşımı: Avantaj ve Dezavantajlar
+## Interface Yaklaşımı: Yumuşak (`Protocol`) Sözleşmeler — Avantaj ve Dezavantajlar
 
-Her `lib/<parca>/` klasöründe küçük, sabit bir temel sözleşme (`base.py`, Python `ABC`) ve onun somut implementasyonları yer alır. `models/` içindeki final modeller bu parçaları dışarıdan alır; `experiments/` içindeki dosyalar ise hangi parçaların birleştirileceğini seçer.
+Her `lib/<parca>/` klasöründe **yumuşak** bir temel sözleşme (`base.py`, Python `@runtime_checkable Protocol`) ve onun somut implementasyonları yer alır. Katı kalıtım (`ABC`) yerine yapısal eşleşme (*duck typing*) kullanılır — böylece hem kendi yazdığımız sınıflar hem de doğrudan yerleşik PyTorch katmanları (ör. `nn.RMSNorm`, `nn.LayerNorm`) ekstra sarmalayıcı (wrapper) yazmadan takılabilir. `models/` içindeki final modeller bu parçaları dışarıdan alır; `experiments/` içindeki dosyalar ise hangi parçaların birleştirileceğini seçer.
 
 - **Avantajları:**
   - Tek satır değiştirerek (`CharTokenizer` $\leftrightarrow$ `BPETokenizer`, `LayerNorm` $\leftrightarrow$ `RMSNorm`, `GELU` $\leftrightarrow$ `SwiGLU`) kontrollü *delta-loss* deneyi yapmak çok temiz.

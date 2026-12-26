@@ -2,10 +2,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .base import Norm
-
-
-class LayerNorm(Norm):
+class LayerNorm(nn.Module):
     """LayerNorm with optional bias (matches nanoGPT's LayerNorm)."""
 
     def __init__(self, ndim: int, bias: bool = True, eps: float = 1e-5, manual: bool = False) -> None:

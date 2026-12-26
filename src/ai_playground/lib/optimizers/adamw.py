@@ -4,11 +4,8 @@ from dataclasses import dataclass
 import torch
 import torch.nn as nn
 
-from .base import OptimizerBuilder
-
-
 @dataclass
-class AdamWBuilder(OptimizerBuilder):
+class AdamWBuilder:
     """nanoGPT AdamW: decays 2D+ weight tensors, skips decay on 1D biases/norms, uses fused on CUDA."""
 
     learning_rate: float = 1e-3

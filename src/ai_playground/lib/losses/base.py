@@ -1,12 +1,10 @@
-from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
 
 import torch
-import torch.nn as nn
 
 
-class LossFn(nn.Module, ABC):
-    """Interface for language modeling loss functions."""
+@runtime_checkable
+class LossFn(Protocol):
+    """Soft protocol for language modeling loss functions."""
 
-    @abstractmethod
-    def forward(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
-        ...
+    def __call__(self, logits: torch.Tensor, targets: torch.Tensor) -> torch.Tensor: ...

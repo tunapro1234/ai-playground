@@ -3,10 +3,7 @@ from __future__ import annotations
 import pickle
 from pathlib import Path
 
-from .base import Tokenizer
-
-
-class CharTokenizer(Tokenizer):
+class CharTokenizer:
     """Character-level tokenizer matching nanoGPT's shakespeare_char setup."""
 
     def __init__(self, chars: list[str]) -> None:

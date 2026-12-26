@@ -4,10 +4,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from .base import Attention
-
-
-class CausalSelfAttention(Attention):
+class CausalSelfAttention(nn.Module):
     """Multi-head causal self-attention matching nanoGPT.
 
     Set `use_flash=False` to step through the explicit Q @ K^T / sqrt(d) -> mask -> softmax -> @ V math.

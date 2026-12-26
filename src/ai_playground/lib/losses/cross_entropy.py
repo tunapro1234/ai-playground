@@ -1,10 +1,9 @@
 import torch
+import torch.nn as nn
 import torch.nn.functional as F
 
-from .base import LossFn
 
-
-class CrossEntropyLoss(LossFn):
+class CrossEntropyLoss(nn.Module):
     """Standard token-level cross-entropy loss matching nanoGPT."""
 
     def __init__(self, ignore_index: int = -1) -> None:

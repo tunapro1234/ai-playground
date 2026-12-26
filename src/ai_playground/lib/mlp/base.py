@@ -1,12 +1,10 @@
-from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
 
 import torch
-import torch.nn as nn
 
 
-class MLP(nn.Module, ABC):
-    """Interface for feed-forward / channel-mixing layers."""
+@runtime_checkable
+class MLP(Protocol):
+    """Soft protocol for feed-forward / channel-mixing layers."""
 
-    @abstractmethod
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        ...
+    def __call__(self, x: torch.Tensor) -> torch.Tensor: ...

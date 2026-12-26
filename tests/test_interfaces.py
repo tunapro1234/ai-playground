@@ -1,9 +1,19 @@
 import unittest
 
-from ai_playground.lib.tokenizers import Tokenizer
+import torch.nn as nn
+
+from ai_playground.lib.attention import Attention, CausalSelfAttention
+from ai_playground.lib.embeddings import Embedding, GPT2Embedding
+from ai_playground.lib.losses import CrossEntropyLoss, LossFn
+from ai_playground.lib.mlp import GELUMLP, MLP
+from ai_playground.lib.norms import LayerNorm, Norm
+from ai_playground.lib.optimizers import AdamWBuilder, OptimizerBuilder
+from ai_playground.lib.tokenizers import CharTokenizer, Tokenizer
 
 
-class _DummyTokenizer(Tokenizer):
+class _PlainTokenizer:
+    """Does not inherit from Tokenizer — still satisfies the soft Protocol."""
+
     @property
     def vocab_size(self) -> int:
         return 4
@@ -15,17 +25,23 @@ class _DummyTokenizer(Tokenizer):
         return "".join(str(i) for i in ids)
 
 
-class TokenizerInterfaceTest(unittest.TestCase):
-    def test_cannot_instantiate_abc(self) -> None:
-        with self.assertRaises(TypeError):
-            Tokenizer()  # type: ignore[abstract]
-
-    def test_concrete_implementation(self) -> None:
-        tok = _DummyTokenizer()
+class SoftProtocolInterfaceTest(unittest.TestCase):
+    def test_structural_tokenizer_protocol(self) -> None:
+        tok = _PlainTokenizer()
+        self.assertIsInstance(tok, Tokenizer)
+        self.assertIsInstance(CharTokenizer(["a", "b"]), Tokenizer)
         self.assertEqual(tok.vocab_size, 4)
-        ids = tok.encode("ab")
-        self.assertEqual(len(ids), 2)
-        self.assertIsInstance(tok.decode(ids), str)
+        self.assertEqual(len(tok.encode("ab")), 2)
+
+    def test_builtin_pytorch_modules_satisfy_soft_protocols(self) -> None:
+        self.assertIsInstance(nn.RMSNorm(16), Norm)
+        self.assertIsInstance(nn.LayerNorm(16), Norm)
+        self.assertIsInstance(LayerNorm(16, bias=False), Norm)
+        self.assertIsInstance(GPT2Embedding(32, 16, 16), Embedding)
+        self.assertIsInstance(CausalSelfAttention(16, 2, 16), Attention)
+        self.assertIsInstance(GELUMLP(16), MLP)
+        self.assertIsInstance(CrossEntropyLoss(), LossFn)
+        self.assertIsInstance(AdamWBuilder(), OptimizerBuilder)
 
 
 if __name__ == "__main__":

@@ -1,12 +1,10 @@
-from abc import ABC, abstractmethod
+from typing import Protocol, runtime_checkable
 
 import torch
-import torch.nn as nn
 
 
-class Attention(nn.Module, ABC):
-    """Interface for attention / sequence-mixing layers."""
+@runtime_checkable
+class Attention(Protocol):
+    """Soft protocol for attention / sequence-mixing layers."""
 
-    @abstractmethod
-    def forward(self, x: torch.Tensor) -> torch.Tensor:
-        ...
+    def __call__(self, x: torch.Tensor) -> torch.Tensor: ...
