@@ -106,18 +106,18 @@
       "parent": "modern_gpt_wikitext103",
       "run_dir": "runs/modern_gpt_bpe8k_wikitext103",
       "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
-      "target_iters": 11500,
+      "target_iters": 12500,
       "target_params_m": 50.54,
       "edge_label": "+ 8K FineWeb BPE, 12L/576d",
       "changed": {
-        "tokenizer": "GPT-2 50K BPE -> FineWeb-Edu 8,192 BPE (zero WikiText leakage)",
+        "tokenizer": "GPT-2 50K BPE -> FineWeb-Edu 8,192 BPE (3.681 B/tok, zero WikiText leakage)",
         "architecture": "8L/8H/512d (25.3M body) -> 12L/9H/576d, mlp=1856 (45.8M body)",
         "embedding_share": "50.4% (25.8M) -> 9.3% (4.7M), total 50.54M <= 51.08M",
-        "budget": "Exact iso-byte (~1.516 GB text) & BF16 + Triton Linear CE"
+        "budget": "Exact iso-byte (12,500 iters = 1.508 GB text) in BF16 + Triton Linear CE"
       },
       "question": "At a fixed ~51M parameter and ~1.516 GB byte budget, how much does shrinking the vocabulary from 50K to 8K and reinvesting 21M parameters into a deeper/wider Transformer body reduce validation bpb?",
       "hypothesis": "Reclaiming 21M embedding parameters into a 12L/576d body cuts validation bpb significantly below the 50K ModernGPT run while accelerating per-step throughput.",
-      "abstract": "Tests vocabulary scaling laws (Tao et al. NeurIPS 2024; OpenAI Parameter Golf 2026) at 50M scale. Trains a clean 8,192-vocab byte-level BPE tokenizer on FineWeb-Edu (zero WikiText leakage), shrinks tied embedding/lm_head from 25.8M to 4.7M params, and reinvests the budget into a 12-layer, 576-dim ModernGPT (45.8M body, 50.54M total).",
+      "abstract": "Tests vocabulary scaling laws (Tao et al. NeurIPS 2024; OpenAI Parameter Golf 2026) at 50M scale. Trains a clean 8,192-vocab byte-level BPE tokenizer on FineWeb-Edu (zero WikiText leakage, 3.681 B/tok on WikiText-103), shrinks tied embedding/lm_head from 25.8M to 4.7M params, and reinvests the budget into a 12-layer, 576-dim ModernGPT (45.8M body, 50.54M total).",
       "model_family": "ModernGPT",
       "optimizer": "NorMuon+AdamW"
     },
@@ -129,18 +129,18 @@
       "parent": "modern_gpt_bpe8k_wikitext103",
       "run_dir": "runs/modern_gpt_superbpe8k_wikitext103",
       "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
-      "target_iters": 10000,
+      "target_iters": 12250,
       "target_params_m": 50.54,
       "edge_label": "+ SuperBPE (6144 -> 8192)",
       "changed": {
-        "tokenizer": "8K Standard BPE -> 8K Two-Stage SuperBPE (6,144 subwords + 2,047 superwords)",
+        "tokenizer": "8K Standard BPE -> 8K Two-Stage SuperBPE (6,144 subwords + 2,047 superwords, 3.763 B/tok)",
         "pretokenization": "Stage 2 drops whitespace split so common phrases merge across spaces",
         "architecture": "Identical 12L/9H/576d, mlp=1856 (50.54M total, 45.82M body)",
-        "budget": "Exact iso-byte (~1.516 GB text) on WikiText-103"
+        "budget": "Exact iso-byte (12,250 iters = 1.511 GB text) on WikiText-103"
       },
       "question": "At identical 8,192 vocabulary, 50.54M parameters, and ~1.516 GB byte budget, does two-stage cross-whitespace SuperBPE beat standard BPE in validation bpb and wall-clock efficiency?",
       "hypothesis": "SuperBPE packs more bytes into each 512-token context window, cuts total training steps needed for 1.516 GB of text, and improves validation bpb over standard 8K BPE.",
-      "abstract": "Direct head-to-head comparison of two-stage SuperBPE (Liu et al. Mar 2025) against standard BPE at identical 8,192 vocab and identical 12L/9H/576d ModernGPT architecture. Stage 1 trains 6,144 within-word subwords on FineWeb-Edu; Stage 2 drops whitespace splitting and learns 2,047 cross-whitespace superwords.",
+      "abstract": "Direct head-to-head comparison of two-stage SuperBPE (Liu et al. Mar 2025) against standard BPE at identical 8,192 vocab and identical 12L/9H/576d ModernGPT architecture. Stage 1 trains 6,144 within-word subwords on FineWeb-Edu; Stage 2 drops whitespace splitting and learns 2,047 cross-whitespace superwords (' of the', ', and', ' in the', '. The', ' to be', ...), lifting compression from 3.681 to 3.763 bytes/token.",
       "model_family": "ModernGPT",
       "optimizer": "NorMuon+AdamW"
     },
