@@ -11,9 +11,11 @@
 - Where GPU speed requires fused/fast kernels (e.g., SDPA / FlashAttention or fused CUDA AdamW), keep the explicit mathematical implementation right beside it behind a clean toggle and verify numerical equivalence (`allclose`) in unit tests.
 - Keep code lean, clean, and well-structured without unnecessary boilerplate or over-abstraction.
 
-## 4. Learning-First Collaboration
+## 4. Learning-First Collaboration & Chat Style
 - **No unrequested features:** Do not add unrequested features, abstractions, or files without asking first (unless explicitly instructed to proceed on a broader milestone).
 - **Show pros and cons:** This repo is a learning playground. Present trade-offs (advantages and disadvantages) clearly instead of pushing a single opinionated choice.
+- **Natural, clean chat output:** Write naturally and conversationally in plain language; avoid dumping dense jargon, acronym walls, or noisy formatting.
+- **Do not show file paths in chat:** Never include file paths or `file://` path links in chat replies unless the user explicitly asks for them (paths clutter readability).
 - The agent writes the code; the user inspects, questions, tweaks, and steers direction.
 
 ## 5. Verification, Git, and Tagging
