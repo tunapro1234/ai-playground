@@ -183,6 +183,12 @@ class _ChunkedLinearCrossEntropyFn(torch.autograd.Function):
         )
         w_compute = weight.to(compute_dtype)
 
+        # Keep in-place dL/dlogits well inside float16 normal range [6e-5, 65504] before GEMM:
+        # for V=50304, uniform p_j ~= 2e-5; scaling by grad_scale=64 puts p_j*64 ~= 1.3e-3
+        # and max target grad ~= 64, preventing float16 underflow of softmax repulsion terms.
+        grad_scale = 64.0 if compute_dtype == torch.float16 else inv_n_valid
+        post_scale = inv_n_valid / grad_scale
+
         grad_hidden = torch.empty_like(hidden_2d)
         grad_weight = torch.zeros(weight.shape, device=weight.device, dtype=torch.float32)
         loss_acc = torch.zeros((), device=hidden.device, dtype=torch.float32)
@@ -196,18 +202,18 @@ class _ChunkedLinearCrossEntropyFn(torch.autograd.Function):
             logits_chunk = F.linear(h_chunk, w_compute).contiguous()
             if run_triton:
                 chunk_loss = _triton_ce_zloss_inplace(
-                    logits_chunk, t_chunk, ignore_index, z_loss_weight, inv_n_valid
+                    logits_chunk, t_chunk, ignore_index, z_loss_weight, grad_scale
                 )
             else:
                 chunk_loss = _explicit_ce_zloss_inplace(
-                    logits_chunk, t_chunk, ignore_index, z_loss_weight, inv_n_valid
+                    logits_chunk, t_chunk, ignore_index, z_loss_weight, grad_scale
                 )
             loss_acc = loss_acc + chunk_loss
 
-            # logits_chunk now holds dL/dlogits_chunk in compute_dtype
-            dh_chunk = logits_chunk @ w_compute
+            # logits_chunk now holds (grad_scale * dL/dlogits_chunk) in compute_dtype
+            dh_chunk = (logits_chunk @ w_compute).float() * post_scale
             grad_hidden[start:end] = dh_chunk.to(grad_hidden.dtype)
-            grad_weight.add_((logits_chunk.T @ h_chunk).float())
+            grad_weight.add_((logits_chunk.T @ h_chunk).float(), alpha=post_scale)
 
         loss = loss_acc * inv_n_valid
         ctx.save_for_backward(grad_hidden, grad_weight.to(weight.dtype))

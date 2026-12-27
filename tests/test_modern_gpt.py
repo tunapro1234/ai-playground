@@ -119,6 +119,31 @@ class ModernGPTTest(unittest.TestCase):
                 self.assertTrue(torch.allclose(h1.grad, h2.grad, atol=1e-4), f"{dev}, z={z_w} dh")
                 self.assertTrue(torch.allclose(w1.grad, w2.grad, atol=1e-4), f"{dev}, z={z_w} dW")
 
+        # Verify large-vocab float16 autocast does NOT underflow softmax gradients
+        if torch.cuda.is_available():
+            torch.manual_seed(42)
+            h1 = torch.randn(16, 128, 64, device="cuda", requires_grad=True)
+            w1 = torch.randn(50304, 64, device="cuda", requires_grad=True)
+            targets = torch.randint(0, 50304, (16, 128), device="cuda")
+            h2 = h1.detach().clone().requires_grad_(True)
+            w2 = w1.detach().clone().requires_grad_(True)
+
+            ce_ref = CrossEntropyLoss(ignore_index=-1, z_loss_weight=1e-4, use_fused=False)
+            with torch.amp.autocast("cuda", dtype=torch.float16):
+                loss_ref = ce_ref(F.linear(h1, w1), targets)
+            loss_ref.backward()
+
+            fused_ce = FusedLinearCrossEntropyLoss(
+                ignore_index=-1, z_loss_weight=1e-4, chunk_size=512, use_fused=True
+            )
+            with torch.amp.autocast("cuda", dtype=torch.float16):
+                loss_fused = fused_ce(h2, w2, targets)
+            loss_fused.backward()
+
+            self.assertTrue(torch.allclose(loss_ref, loss_fused, atol=1e-2))
+            self.assertTrue(torch.allclose(h1.grad, h2.grad, atol=2e-2))
+            self.assertTrue(torch.allclose(w1.grad, w2.grad, atol=2e-2))
+
     def test_polar_express_and_normuon_builder(self) -> None:
         torch.manual_seed(5)
         g = torch.randn(64, 64)
