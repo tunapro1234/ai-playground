@@ -3,7 +3,7 @@ export PYTHONPATH := src:$(PYTHONPATH)
 EXP ?=
 ARGS ?=
 
-.PHONY: help setup setup-colab data run train smoke sample test clean
+.PHONY: help setup setup-colab data run train smoke sample site test clean
 
 help:
 	@echo "Targets:"
@@ -14,6 +14,7 @@ help:
 	@echo "  make train             Run training directly         (ARGS=...)"
 	@echo "  make smoke             Quick sanity-check run        (ARGS=...)"
 	@echo "  make sample            Generate text from checkpoint (ARGS=...)"
+	@echo "  make site              Build static experiment site into site/dist/"
 	@echo "  make test              Run tests"
 	@echo "  make clean             Remove python caches"
 
@@ -40,6 +41,9 @@ smoke:
 
 sample:
 	$(PYTHON) -m ai_playground.sample $(ARGS)
+
+site:
+	$(PYTHON) site/build.py
 
 test:
 	$(PYTHON) -m unittest discover -s tests -v

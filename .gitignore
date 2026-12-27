@@ -11,6 +11,8 @@ data/*
 !data/.gitkeep
 runs/*
 !runs/.gitkeep
+site/dist/
+site/dist-new/
 *.pt
 *.pth
 *.bin

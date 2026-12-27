@@ -1,0 +1,404 @@
+{
+  "brand": "ai-playground",
+  "tagline": "Controlled delta-loss experiments for transparent language models on a single RTX 3060.",
+  "planes": [
+    {
+      "key": "wikitext103",
+      "name": "WikiText-103",
+      "page": "index.html",
+      "question": "How low can validation bits-per-byte go on 327.7M tokens of WikiText-103 at a fixed 51M parameter budget?",
+      "dataset": "WikiText-103 raw (117.9M train tokens, GPT-2 BPE)",
+      "budget": "51M params · 10,000 iters (327.7M tokens, ~2.78 epochs)",
+      "metric": "Validation bpb (lower is better)",
+      "bar": "Vanilla GPT-2 baseline: 1.0408 bpb (ppl 28.17)"
+    },
+    {
+      "key": "fineweb_edu",
+      "name": "FineWeb-Edu",
+      "page": "tree-fineweb.html",
+      "question": "How low can single-epoch validation bits-per-byte go on 655.4M tokens of FineWeb-Edu at a fixed 51M parameter budget?",
+      "dataset": "FineWeb-Edu sample-10BT shard 0 (~700M+ train tokens, GPT-2 BPE)",
+      "budget": "51M params · 20,000 iters (655.4M tokens, single-epoch)",
+      "metric": "Validation bpb (lower is better)",
+      "bar": "Vanilla GPT-2 baseline: 1.1653 bpb (ppl 41.86)"
+    },
+    {
+      "key": "shakespeare_char",
+      "name": "TinyShakespeare",
+      "page": "tree-shakespeare.html",
+      "question": "Fast character-level sanity check matching Karpathy's nanoGPT baseline on 1M characters.",
+      "dataset": "TinyShakespeare (1.0M train chars, vocab 65)",
+      "budget": "10.65M params · 5,000 iters",
+      "metric": "Validation bpb (lower is better)",
+      "bar": "nanoGPT char baseline"
+    }
+  ],
+  "experiments": [
+    {
+      "id": "nanogpt_shakespeare_char",
+      "title": "nanoGPT char baseline",
+      "date": "2026-12-26",
+      "plane": "shakespeare_char",
+      "parent": null,
+      "run_dir": "runs/nanogpt_shakespeare_char",
+      "recipe": "experiments/nanogpt_shakespeare_char.py",
+      "target_iters": 5000,
+      "target_params_m": 10.65,
+      "edge_label": "root",
+      "changed": {},
+      "question": "Does our explicit modular GPT reproduce Karpathy's nanoGPT character baseline?",
+      "hypothesis": "Matches nanoGPT parameter count (10.65M) and converges cleanly on TinyShakespeare.",
+      "abstract": "Parity root run built with explicit LayerNorm, exact GELU, explicit CrossEntropy, and AdamW. Confirms the core training loop, memmap loader, and checkpoint sampling before moving to BPE language modeling.",
+      "model_family": "GPT-2",
+      "optimizer": "AdamW"
+    },
+    {
+      "id": "gpt_wikitext103_baseline",
+      "title": "GPT-2 51M baseline (WikiText-103)",
+      "date": "2026-12-26",
+      "plane": "wikitext103",
+      "parent": null,
+      "run_dir": "runs/gpt_wikitext103_baseline",
+      "recipe": "experiments/gpt_wikitext103_baseline.py",
+      "target_iters": 10000,
+      "target_params_m": 51.19,
+      "edge_label": "root",
+      "changed": {},
+      "question": "What validation bpb and perplexity does a clean 51M GPT-2 baseline achieve over 327.7M WikiText-103 tokens?",
+      "hypothesis": "Establishes the fixed-compute reference bar (8L/8H/512d, LayerNorm, GELU, AdamW, cosine LR, PaLM z-loss 1e-4).",
+      "abstract": "Clean 51M GPT-2 BPE baseline trained for 10,000 iterations (327.7M tokens, ~2.78 epochs) with zero dropout and explicit float32 cross-entropy + z-loss. Reached 3.3505 val loss (28.17 ppl, 1.0408 bpb, 40.3% top-1) with almost no train-val gap (+0.021).",
+      "model_family": "GPT-2",
+      "optimizer": "AdamW"
+    },
+    {
+      "id": "modern_gpt_wikitext103",
+      "title": "ModernGPT 51M (2025-2026 stack)",
+      "date": "2026-12-27",
+      "plane": "wikitext103",
+      "parent": "gpt_wikitext103_baseline",
+      "run_dir": "runs/modern_gpt_wikitext103",
+      "recipe": "experiments/modern_gpt_wikitext103.py",
+      "target_iters": 10000,
+      "target_params_m": 51.08,
+      "edge_label": "+ ModernGPT, NorMuon, Triton CE",
+      "changed": {
+        "norm": "LayerNorm -> RMSNorm + QK-Norm",
+        "pos_emb": "Learned -> RoPE",
+        "attention": "MHA -> Qwen3 G1 Gate + ValueRes",
+        "local_mix": "None -> Canon-ABCD (4-tap conv)",
+        "residual": "Pre-LN -> Block AttnRes (Kimi 2026)",
+        "mlp": "GELU (2048) -> xIELU (1792, iso-param)",
+        "optimizer": "AdamW -> NorMuon + Polar Express + CWD",
+        "schedule": "Cosine -> WSD (15% cooldown)",
+        "precision": "BF16 -> FP16 + fp16_accum + Triton Linear CE"
+      },
+      "question": "How much lower can validation bpb go at identical 51M params and 327.7M tokens when combining 2025-2026 Tier-1 architecture, optimizer, and kernel upgrades?",
+      "hypothesis": "Validation bpb drops by at least 0.05 against the 51M GPT-2 baseline while running faster per step on RTX 3060.",
+      "abstract": "Iso-parameter (51.08M vs 51.19M) and iso-token (327.7M) upgrade combining RMSNorm, RoPE, QK-Norm, Qwen3 G1 Gated Attention, Canon-ABCD, Value Residual, Block AttnRes, xIELU, NorMuon with 5-step Polar Express and Cautious Weight Decay, WSD schedule, and our fused Triton chunked linear CE kernel in FP16-accum mode (52k tok/s on RTX 3060).",
+      "model_family": "ModernGPT",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "gpt_fineweb_edu_baseline",
+      "title": "GPT-2 51M baseline (FineWeb-Edu)",
+      "date": "2026-12-27",
+      "plane": "fineweb_edu",
+      "parent": null,
+      "run_dir": "runs/gpt_fineweb_edu_baseline",
+      "recipe": "experiments/gpt_fineweb_edu_baseline.py",
+      "target_iters": 20000,
+      "target_params_m": 51.19,
+      "edge_label": "root",
+      "changed": {},
+      "question": "What single-epoch validation bpb does our clean 51M GPT-2 baseline reach over 655.4M tokens of FineWeb-Edu?",
+      "hypothesis": "Establishes the single-epoch, zero-overfitting reference bar on educational web prose.",
+      "abstract": "Single-epoch 51M GPT-2 BPE baseline trained for 20,000 iterations (655.4M tokens, ~3.9h on RTX 3060 at 49.2k tok/s). Reached best val loss 3.7439 at step 18,500 (41.86 ppl, 1.1653 bpb, 34.9% top-1) with clean, natural educational English samples.",
+      "model_family": "GPT-2",
+      "optimizer": "AdamW"
+    },
+    {
+      "id": "modern_gpt_fineweb_edu",
+      "title": "ModernGPT 51M (2025-2026 stack)",
+      "date": "2026-12-27",
+      "plane": "fineweb_edu",
+      "parent": "gpt_fineweb_edu_baseline",
+      "run_dir": "runs/modern_gpt_fineweb_edu",
+      "recipe": "experiments/modern_gpt_fineweb_edu.py",
+      "target_iters": 20000,
+      "target_params_m": 51.08,
+      "edge_label": "+ ModernGPT, NorMuon, Triton CE",
+      "changed": {
+        "norm": "LayerNorm -> RMSNorm + QK-Norm",
+        "pos_emb": "Learned -> RoPE",
+        "attention": "MHA -> Qwen3 G1 Gate + ValueRes",
+        "local_mix": "None -> Canon-ABCD (4-tap conv)",
+        "residual": "Pre-LN -> Block AttnRes (Kimi 2026)",
+        "mlp": "GELU (2048) -> xIELU (1792, iso-param)",
+        "optimizer": "AdamW -> NorMuon + Polar Express + CWD",
+        "schedule": "Cosine -> WSD (15% cooldown)",
+        "precision": "BF16 -> FP16 + fp16_accum + Triton Linear CE"
+      },
+      "question": "Does the full 2025-2026 ModernGPT + NorMuon stack deliver the same large bpb drop in single-epoch pretraining on FineWeb-Edu?",
+      "hypothesis": "Validation bpb drops by at least 0.05 against the 1.1653 bpb FineWeb-Edu baseline in shorter wall-clock time.",
+      "abstract": "Single-epoch 655.4M token iso-parameter comparison on FineWeb-Edu running immediately after the WikiText-103 run. Tests whether ModernGPT + NorMuon + WSD + Triton Linear CE sustains its sample-efficiency advantage on diverse web text.",
+      "model_family": "ModernGPT",
+      "optimizer": "NorMuon+AdamW"
+    }
+  ],
+  "methods": [
+    {
+      "name": "NorMuon + Polar Express + CWD",
+      "kind": "Optimizer",
+      "status": "Implemented",
+      "summary": "Orthogonalizes 2D hidden matrix momentum via 5-step minimax Polar Express polynomials, applies norm-preserving neuron-wise second-moment scaling (NorMuon), Kimi K2 RMS scaling, and cautious weight decay.",
+      "plus": [
+        "1.5x to 2x better token efficiency than AdamW on 50M-1B LMs",
+        "Batched torch.bmm groups all 40 block matrices into 4 shapes",
+        "Single unified Optimizer subclass works cleanly with GradScaler and checkpoint resume"
+      ],
+      "minus": [
+        "Requires routing embeddings, lm_head, 1D norms, and Canon filters to AdamW",
+        "Slightly more step overhead than fused CUDA AdamW (~50 ms vs ~15 ms)"
+      ]
+    },
+    {
+      "name": "Qwen3 Gated Attention (G1)",
+      "kind": "Attention",
+      "status": "Implemented",
+      "summary": "Applies a learned input-conditioned sigmoid gate right after SDPA output before the output projection (NeurIPS 2025 Best Paper, arXiv:2505.06708).",
+      "plus": [
+        "Eliminates attention sinks (46.7% -> 4.8%) and massive activation spikes",
+        "Compatible with FlashAttention-2 / SDPA with under 2% latency overhead",
+        "5 lines of explicit PyTorch"
+      ],
+      "minus": [
+        "Adds d^2 parameters per layer (offset here by shrinking MLP hidden 2048 -> 1792 for iso-param fairness)"
+      ]
+    },
+    {
+      "name": "Canon Layers (ABCD)",
+      "kind": "Local Mixing",
+      "status": "Implemented",
+      "summary": "4-tap causal depthwise 1D convolution with residual skip placed before attention (A), on QKV (B), before MLP (C), and inside MLP (D) (Allen-Zhu, NeurIPS 2025).",
+      "plus": [
+        "~30% fewer tokens to match quality for under 0.5% extra parameters",
+        "Memory-minimal custom autograd saves only (x, w) instead of K-1 padded copies"
+      ],
+      "minus": [
+        "Must be excluded from 2D Muon orthogonalization (routed to non-decayed AdamW)",
+        "Small extra bandwidth cost across 32 depthwise layers"
+      ]
+    },
+    {
+      "name": "Block Attention Residuals (AttnRes)",
+      "kind": "Residual Stream",
+      "status": "Implemented",
+      "summary": "Replaces fixed unit-weight residual summation with softmax attention over preceding block outputs using a learned per-layer pseudo-query and cached key RMSNorm (Kimi, Mar 2026).",
+      "plus": [
+        "Fixes Pre-LN depth dilution (~1.25x compute equivalent in Kimi scaling laws)",
+        "Caching key RMSNorm per block cuts overhead from 4.9 GB down to ~300 MB"
+      ],
+      "minus": [
+        "Retains O(L) block summaries in VRAM (trivial at L=8, needs block grouping at L=64+)"
+      ]
+    },
+    {
+      "name": "Value Residual Learning (ResFormer)",
+      "kind": "Attention",
+      "status": "Implemented",
+      "summary": "Mixes layer-0 value tensors V_1 directly into deeper attention layers via a learned bounded sigmoid gate (Zhou et al., 2024).",
+      "plus": [
+        "Matches baseline loss with ~16% fewer params / ~20% less data",
+        "Zero extra FLOPs and only 1 scalar parameter per layer"
+      ],
+      "minus": [
+        "Keeps V_1 live through the forward stack (~8 MB at bs=16)"
+      ]
+    },
+    {
+      "name": "xIELU Activation",
+      "kind": "MLP",
+      "status": "Implemented",
+      "summary": "Trainable piecewise activation combining quadratic positive growth with smooth exponential negative slope (arXiv:2411.13010).",
+      "plus": [
+        "Outperforms both SwiGLU and ReLU^2 on FineWeb-Edu at matched FLOPs",
+        "Requires only 2 linear projections instead of SwiGLU's 3"
+      ],
+      "minus": [
+        "Requires clamping branch inputs so exp() never overflows in bf16/fp16"
+      ]
+    },
+    {
+      "name": "Triton Fused Chunked Linear CE + z-loss",
+      "kind": "Kernel / Loss",
+      "status": "Implemented",
+      "summary": "Custom ~80-line Triton kernel fusing online softmax, NLL, PaLM z-loss, and exact in-place dL/dlogits per 2048-token chunk without materializing (B*T, 50304) logits.",
+      "plus": [
+        "Cuts peak VRAM by ~60% (8.05 GB -> ~3.5 GB at bs=16), unlocking bs=32 on RTX 3060 and bs=16 on 8 GB RTX 3070 Laptop",
+        "+17% to +21% throughput in BF16; pre-GEMM 64x scaling avoids float16 gradient underflow",
+        "Zero external dependencies; verified with allclose against explicit PyTorch on CPU and CUDA"
+      ],
+      "minus": [
+        "Eval path still computes standard chunked logits for full top-k / entropy diagnostics"
+      ]
+    },
+    {
+      "name": "WSD (Warmup-Stable-Decay)",
+      "kind": "LR Schedule",
+      "status": "Implemented",
+      "summary": "Linear warmup, constant high plateau (85%), and sharp linear cooldown (15%) replacing fixed-horizon cosine decay (MiniCPM, 2024).",
+      "plus": [
+        "Horizon-free: any stable checkpoint can be branched or extended without restarting",
+        "Sharp cooldown drops weights cleanly into the loss valley"
+      ],
+      "minus": [
+        "Validation loss looks slightly flatter during the high-LR stable plateau until cooldown begins"
+      ]
+    },
+    {
+      "name": "mHC (Manifold-Constrained Hyper-Connections)",
+      "kind": "Residual Stream",
+      "status": "Planned (Phase 2)",
+      "summary": "Widens residual stream to n=4 parallel lanes with doubly-stochastic Birkhoff mixing via 20-step Sinkhorn-Knopp (DeepSeek-AI, Dec 2025).",
+      "plus": [
+        "Strong delta-loss improvement with guaranteed spectral norm <= 1",
+        "Direct head-to-head shootout candidate against Block AttnRes"
+      ],
+      "minus": [
+        "4x residual stream increases activation memory by 25-40% on 12 GB GPUs"
+      ]
+    },
+    {
+      "name": "Engram / Per-Layer Embeddings (PLE)",
+      "kind": "Conditional Memory",
+      "status": "Planned (Phase 2)",
+      "summary": "O(1) hashed N-gram lookup tables (DeepSeek Engram, Jan 2026) or per-layer token embeddings (Gemma 4 PLE) gated into hidden states.",
+      "plus": [
+        "Offloads static fact and phrase memorization from FFNs at near-zero FLOPs"
+      ],
+      "minus": [
+        "Increases total parameter count; requires careful held-out val bpb checks against rare-token memorization"
+      ]
+    }
+  ],
+  "datasets": [
+    {
+      "name": "FineWeb-Edu (sample-10BT, shard 0)",
+      "tokens_train": "700M+ tokens (uint16 BPE)",
+      "tokens_val": "2.00M tokens",
+      "bytes_per_token": 4.623,
+      "disk": "3.7 GB on HDD (2.15 GB parquet + 1.5 GB bin)",
+      "summary": "High-quality educational web text filtered by HuggingFaceFW; GPT-2 BPE with EOT document separators.",
+      "plus": [
+        "Single-epoch pretraining over 655M tokens with zero overfitting",
+        "Clean modern prose without Wikipedia markup artifacts",
+        "Tokenizer-independent bpb directly comparable across architectures"
+      ],
+      "minus": [
+        "Higher baseline perplexity than WikiText-103 due to broader topic diversity"
+      ]
+    },
+    {
+      "name": "WikiText-103 (raw)",
+      "tokens_train": "117.92M tokens (uint16 BPE)",
+      "tokens_val": "247,289 tokens",
+      "bytes_per_token": 4.627,
+      "disk": "531 MB on HDD",
+      "summary": "Classic Wikipedia Good and Featured articles benchmark tokenized with GPT-2 BPE.",
+      "plus": [
+        "Fast 1.5-hour 10k-iter benchmark cycle on a single RTX 3060",
+        "Well-known literature reference point for perplexity and bpb"
+      ],
+      "minus": [
+        "Contains legacy markup tokens (@-@, = = = headings)",
+        "10k iters = 2.78 epochs (multi-epoch regime)"
+      ]
+    },
+    {
+      "name": "TinyShakespeare (char)",
+      "tokens_train": "1.00M chars (vocab 65)",
+      "tokens_val": "111,540 chars",
+      "bytes_per_token": 1.0,
+      "disk": "2.2 MB on HDD",
+      "summary": "Character-level Shakespeare corpus used to verify exact nanoGPT parity.",
+      "plus": [
+        "Runs in minutes on any GPU or CPU for quick sanity checks"
+      ],
+      "minus": [
+        "Too small for serious pretraining architecture comparisons (overfits rapidly)"
+      ]
+    }
+  ],
+  "gpu_benchmarks": [
+    {
+      "label": "RTX 3060 BF16 GEMM ceiling (FP32 accum)",
+      "value": "25.86 TFLOPS",
+      "note": "NVIDIA caps GeForce sm_86 FP32-accum Tensor Cores at 50% rate"
+    },
+    {
+      "label": "RTX 3060 FP16 GEMM ceiling (allow_fp16_accumulation=True)",
+      "value": "43.94 TFLOPS",
+      "note": "+75% raw GEMM compute unlocked in PyTorch 2.16"
+    },
+    {
+      "label": "Baseline 51M GPT (BF16, explicit CE+z-loss)",
+      "value": "49.4k tok/s · 8.05 GB VRAM",
+      "note": "49.7% of step time (330 ms) and ~6.5 GB VRAM went to lm_head + explicit CE"
+    },
+    {
+      "label": "ModernGPT 51M (FP16-accum, Triton Linear CE, bs=32)",
+      "value": "52.0k tok/s · 5.95 GB VRAM",
+      "note": "167 W / 170 W TDP, faster than vanilla GPT-2 despite full 2025-2026 stack"
+    }
+  ],
+  "papers": [
+    {
+      "title": "Gated Attention for Large Language Models (Qwen3 G1)",
+      "meta": "Qiu et al., Qwen Team · NeurIPS 2025 Best Paper · arXiv:2505.06708",
+      "tag": "Implemented",
+      "finding": "Post-SDPA head-specific sigmoid gating collapses attention sinks from 46.7% to 4.8%, cuts PPL by 0.22-0.265, and adds under 2% latency."
+    },
+    {
+      "title": "Attention Residuals (AttnRes / Block AttnRes)",
+      "meta": "Kimi Team / Moonshot AI · Mar 2026 · arXiv:2603.15031",
+      "tag": "Implemented",
+      "finding": "Replaces fixed residual summation with learned softmax attention over depth, delivering ~1.25x compute-equivalent validation loss reduction."
+    },
+    {
+      "title": "Physics of Language Models Part 4.1 & 4.2: Canon Layers",
+      "meta": "Zeyuan Allen-Zhu · NeurIPS 2025 · arXiv:2512.17351",
+      "tag": "Implemented",
+      "finding": "4-tap causal depthwise convolutions at slots A/B/C/D save ~30% pretraining tokens for under 0.5% extra parameters."
+    },
+    {
+      "title": "The Polar Express: Optimal Matrix Sign Methods for Muon",
+      "meta": "Amsel et al. · 2025/2026 · arXiv:2505.16932",
+      "tag": "Implemented",
+      "finding": "Iteration-specific minimax quintic polynomials tighten 5-step matrix orthogonalization in bf16/fp16 over static Newton-Schulz."
+    },
+    {
+      "title": "Value Residual Learning (ResFormer)",
+      "meta": "Zhou et al. · Oct 2024 · arXiv:2410.17897",
+      "tag": "Implemented",
+      "finding": "Mixing layer-0 values V_1 into deeper attention layers matches vanilla Transformer loss with 16% fewer parameters and 20% less data."
+    },
+    {
+      "title": "Deriving Activation Functions Using Integration (xIELU)",
+      "meta": "Nov 2024 · arXiv:2411.13010",
+      "tag": "Implemented",
+      "finding": "Trainable piecewise activation beats both SwiGLU and ReLU^2 on FineWeb-Edu while using only 2 MLP linear layers instead of 3."
+    },
+    {
+      "title": "mHC: Manifold-Constrained Hyper-Connections",
+      "meta": "DeepSeek-AI · Dec 2025 · arXiv:2512.24880",
+      "tag": "Phase 2",
+      "finding": "Projects n-stream residual mixing onto the Birkhoff polytope via Sinkhorn-Knopp for stable multi-stream depth mixing."
+    },
+    {
+      "title": "Engram: Conditional Memory via Scalable Lookup",
+      "meta": "DeepSeek-AI & Peking Univ · Jan 2026 · arXiv:2601.07372",
+      "tag": "Phase 2",
+      "finding": "O(1) hashed N-gram memory tables offload local fact recall from FFNs; U-shaped scaling allocates ~20-25% of sparse capacity to memory."
+    }
+  ]
+}
