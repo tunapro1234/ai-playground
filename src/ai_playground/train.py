@@ -30,6 +30,24 @@ def default_dtype(device: str) -> str:
     return "float32"
 
 
+def default_peak_flops(device_type: str, dtype: str, allow_fp16_accum: bool = False) -> float:
+    """Return realistic Tensor Core peak FLOPs for MFU reporting."""
+    if device_type != "cuda" or not torch.cuda.is_available():
+        return 1e12
+    name = torch.cuda.get_device_name(0).lower()
+    if "3060" in name:
+        return 43.9e12 if (dtype == "float16" and allow_fp16_accum) else 25.9e12
+    if "3070" in name:
+        return 64.0e12 if (dtype == "float16" and allow_fp16_accum) else 32.0e12
+    if "4090" in name:
+        return 330.0e12 if (dtype == "float16" and allow_fp16_accum) else 165.0e12
+    if "h100" in name:
+        return 989.0e12
+    if "a100" in name:
+        return 312.0e12
+    return 312.0e12
+
+
 @dataclass
 class TrainConfig:
     out_dir: str = "runs/nanogpt_shakespeare_char"
@@ -45,6 +63,8 @@ class TrainConfig:
     learning_rate: float = 1e-3
     max_iters: int = 5000
     decay_lr: bool = True
+    lr_schedule: str = "cosine"  # "cosine" | "wsd"
+    wsd_decay_frac: float = 0.15
     warmup_iters: int = 100
     lr_decay_iters: int = 5000
     min_lr: float = 1e-4
@@ -52,23 +72,34 @@ class TrainConfig:
     seed: int = 1337
     device: str | None = None
     dtype: str | None = None
+    allow_fp16_accumulation: bool = False
+    peak_flops: float | None = None
     compile: bool = True
     rich_eval: bool = True
     resume_from: str | None = None
 
 
 def get_lr(it: int, cfg: TrainConfig) -> float:
-    """Linear warmup + cosine decay schedule matching nanoGPT."""
+    """Learning rate schedule supporting linear warmup + cosine decay or WSD."""
     if not cfg.decay_lr:
         return cfg.learning_rate
     if it < cfg.warmup_iters:
         return cfg.learning_rate * (it + 1) / (cfg.warmup_iters + 1)
     if it > cfg.lr_decay_iters:
         return cfg.min_lr
-    decay_ratio = (it - cfg.warmup_iters) / (cfg.lr_decay_iters - cfg.warmup_iters)
-    assert 0.0 <= decay_ratio <= 1.0
-    coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))
-    return cfg.min_lr + coeff * (cfg.learning_rate - cfg.min_lr)
+    if cfg.lr_schedule == "wsd":
+        decay_iters = max(1, int(round((cfg.lr_decay_iters - cfg.warmup_iters) * cfg.wsd_decay_frac)))
+        decay_start = cfg.lr_decay_iters - decay_iters
+        if it <= decay_start:
+            return cfg.learning_rate
+        progress = (it - decay_start) / decay_iters
+        return cfg.learning_rate + progress * (cfg.min_lr - cfg.learning_rate)
+    if cfg.lr_schedule == "cosine":
+        decay_ratio = (it - cfg.warmup_iters) / max(1, cfg.lr_decay_iters - cfg.warmup_iters)
+        assert 0.0 <= decay_ratio <= 1.0
+        coeff = 0.5 * (1.0 + math.cos(math.pi * decay_ratio))
+        return cfg.min_lr + coeff * (cfg.learning_rate - cfg.min_lr)
+    raise ValueError(f"Unsupported lr_schedule: {cfg.lr_schedule}")
 
 
 @torch.no_grad()
@@ -86,16 +117,27 @@ def estimate_loss(
         diag_sums: dict[str, float] = {}
         for _ in range(eval_iters):
             x, y = loader.get_batch(split)
-            with ctx:
-                logits, loss = model(x, y)
-            loss_sum += loss.item()
-            if rich_eval and split == "val":
-                m = compute_lm_metrics(logits, y, bytes_per_token=loader.bytes_per_token)
-                for k, v in m.items():
-                    diag_sums[k] = diag_sums.get(k, 0.0) + v
+            # Slice large training batches (e.g. bs=64) into <=16-seq eval sub-batches
+            # so full (B*T, V) logits for rich diagnostics never spike VRAM.
+            sub_bs = min(x.size(0), 16)
+            n_sub = 0
+            sub_loss = 0.0
+            for s in range(0, x.size(0), sub_bs):
+                xs = x[s : s + sub_bs]
+                ys = y[s : s + sub_bs]
+                with ctx:
+                    logits, loss = model(xs, ys)
+                sub_loss += loss.item()
+                n_sub += 1
+                if rich_eval and split == "val":
+                    m = compute_lm_metrics(logits, ys, bytes_per_token=loader.bytes_per_token)
+                    for k, v in m.items():
+                        diag_sums[k] = diag_sums.get(k, 0.0) + v
+            loss_sum += sub_loss / max(n_sub, 1)
         out[split] = loss_sum / eval_iters
         if rich_eval and split == "val" and diag_sums:
-            val_diag = {k: v / eval_iters for k, v in diag_sums.items()}
+            n_chunks = eval_iters * max(1, math.ceil(loader.batch_size / 16))
+            val_diag = {k: v / n_chunks for k, v in diag_sums.items()}
             # Recompute perplexity from mean CE loss (exp(mean(ce)) rather than mean(exp(ce)))
             val_diag["ppl"] = math.exp(min(val_diag["ce_loss"], 20.0))
             out["val_metrics"] = val_diag
@@ -126,6 +168,10 @@ def train(
         torch.cuda.reset_peak_memory_stats()
         torch.backends.cuda.matmul.allow_tf32 = True
         torch.backends.cudnn.allow_tf32 = True
+        if hasattr(torch.backends.cuda.matmul, "allow_fp16_accumulation"):
+            torch.backends.cuda.matmul.allow_fp16_accumulation = cfg.allow_fp16_accumulation
+
+    peak_flops = cfg.peak_flops or default_peak_flops(device_type, dtype, cfg.allow_fp16_accumulation)
 
     ptdtype = {
         "float32": torch.float32,
@@ -183,7 +229,9 @@ def train(
 
     last_eval: dict[str, Any] = {}
     running_mfu = -1.0
+    last_grad_norm_t: torch.Tensor | None = None
     last_grad_norm: float | None = None
+    use_fused_loss = bool(getattr(raw_model, "supports_fused_loss", False))
 
     x, y = loader.get_batch("train")
     t_start = time.time()
@@ -192,7 +240,7 @@ def train(
     for iter_num in range(start_iter, cfg.max_iters + 1):
         lr = get_lr(iter_num, cfg)
         for param_group in optimizer.param_groups:
-            param_group["lr"] = lr
+            param_group["lr"] = lr * param_group.get("lr_scale", 1.0)
 
         should_save_periodic = (
             cfg.save_interval is not None
@@ -204,6 +252,9 @@ def train(
             iter_num % cfg.eval_interval == 0 or iter_num == cfg.max_iters or should_save_periodic
         ) and not (resumed and iter_num == start_iter)
         if should_eval:
+            if last_grad_norm_t is not None:
+                last_grad_norm = float(last_grad_norm_t.item())
+                last_grad_norm_t = None
             eval_out = estimate_loss(run_model, loader, cfg.eval_iters, ctx, rich_eval=cfg.rich_eval)
             last_eval = eval_out
             elapsed = time.time() - t_start
@@ -270,15 +321,17 @@ def train(
 
         for _ in range(cfg.gradient_accumulation_steps):
             with ctx:
-                _, loss = run_model(x, y)
+                if use_fused_loss:
+                    _, loss = run_model(x, y, return_logits=False)
+                else:
+                    _, loss = run_model(x, y)
                 loss = loss / cfg.gradient_accumulation_steps
             x, y = loader.get_batch("train")
             scaler.scale(loss).backward()
 
         if cfg.grad_clip != 0.0:
             scaler.unscale_(optimizer)
-            grad_norm = torch.nn.utils.clip_grad_norm_(run_model.parameters(), cfg.grad_clip)
-            last_grad_norm = float(grad_norm.item())
+            last_grad_norm_t = torch.nn.utils.clip_grad_norm_(run_model.parameters(), cfg.grad_clip)
 
         scaler.step(optimizer)
         scaler.update()
@@ -290,9 +343,16 @@ def train(
 
         if iter_num % cfg.log_interval == 0:
             lossf = loss.item() * cfg.gradient_accumulation_steps
+            if last_grad_norm_t is not None:
+                last_grad_norm = float(last_grad_norm_t.item())
+                last_grad_norm_t = None
             tok_s = tokens_per_iter / max(dt, 1e-6)
             if iter_num >= start_iter + 5:
-                mfu = raw_model.estimate_mfu(cfg.batch_size * cfg.gradient_accumulation_steps, dt)
+                mfu = raw_model.estimate_mfu(
+                    cfg.batch_size * cfg.gradient_accumulation_steps,
+                    dt,
+                    peak_flops=peak_flops,
+                )
                 running_mfu = mfu if running_mfu < 0 else 0.9 * running_mfu + 0.1 * mfu
             gn_str = f", gnorm {last_grad_norm:.2f}" if last_grad_norm is not None else ""
             print(

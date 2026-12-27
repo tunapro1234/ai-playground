@@ -290,7 +290,7 @@ def load_tokenizer_from_meta(meta_path: str | Path) -> Tokenizer:
 
 
 class MemmapLoader:
-    """Memory-mapped random-window batch loader matching nanoGPT's get_batch."""
+    """Memory-mapped random-window batch loader with cached memmaps and pinned uint16 staging."""
 
     def __init__(
         self,
@@ -312,23 +312,34 @@ class MemmapLoader:
         assert self.train_path.exists(), f"Missing {self.train_path}"
         assert self.val_path.exists(), f"Missing {self.val_path}"
 
-    def get_batch(self, split: str) -> tuple[torch.Tensor, torch.Tensor]:
-        path = self.train_path if split == "train" else self.val_path
-        data = np.memmap(path, dtype=np.uint16, mode="r")
-        ix = torch.randint(len(data) - self.block_size, (self.batch_size,))
-        x = torch.stack(
-            [torch.from_numpy((data[i : i + self.block_size]).astype(np.int64)) for i in ix]
-        )
-        y = torch.stack(
-            [torch.from_numpy((data[i + 1 : i + 1 + self.block_size]).astype(np.int64)) for i in ix]
-        )
+        # Cache read-only memmaps once so get_batch avoids repeated mmap/munmap syscalls.
+        self._memmaps = {
+            "train": np.memmap(self.train_path, dtype=np.uint16, mode="r"),
+            "val": np.memmap(self.val_path, dtype=np.uint16, mode="r"),
+        }
+        self._offsets = np.arange(self.block_size + 1, dtype=np.int64)[None, :]
         if self.device_type == "cuda":
-            x = x.pin_memory().to(self.device, non_blocking=True)
-            y = y.pin_memory().to(self.device, non_blocking=True)
+            self._host_buf = torch.empty(
+                (self.batch_size, self.block_size + 1),
+                dtype=torch.uint16,
+                pin_memory=True,
+            )
+            self._host_np = self._host_buf.numpy()
         else:
-            x = x.to(self.device)
-            y = y.to(self.device)
-        return x, y
+            self._host_buf = None
+            self._host_np = None
+
+    def get_batch(self, split: str) -> tuple[torch.Tensor, torch.Tensor]:
+        data = self._memmaps[split]
+        ix = torch.randint(len(data) - self.block_size, (self.batch_size,)).numpy()
+        idx = ix[:, None] + self._offsets
+        if self.device_type == "cuda":
+            # Stage compact uint16 windows into pre-allocated pinned RAM (4x smaller PCIe transfer).
+            np.take(data, idx, out=self._host_np)
+            gpu_buf = self._host_buf.to(self.device, non_blocking=True).to(torch.int64)
+            return gpu_buf[:, :-1].contiguous(), gpu_buf[:, 1:].contiguous()
+        windows = torch.from_numpy(data[idx].astype(np.int64))
+        return windows[:, :-1].contiguous(), windows[:, 1:].contiguous()
 
 
 def main() -> None:

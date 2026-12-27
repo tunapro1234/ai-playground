@@ -9,7 +9,7 @@ from pathlib import Path
 import torch
 
 from ai_playground.data import load_tokenizer_from_meta
-from ai_playground.models import GPT, GPTConfig
+from ai_playground.models import GPT, GPTConfig, ModernGPT, ModernGPTConfig
 from ai_playground.train import default_device, default_dtype
 
 
@@ -33,8 +33,11 @@ def generate_samples(
         torch.cuda.manual_seed(seed)
 
     checkpoint = torch.load(ckpt_path, map_location=device, weights_only=False)
-    model_cfg = GPTConfig(**checkpoint["model_args"])
-    model = GPT(model_cfg, verbose=False)
+    model_args = dict(checkpoint["model_args"])
+    if model_args.get("model_type") == "modern_gpt":
+        model = ModernGPT(ModernGPTConfig(**model_args), verbose=False)
+    else:
+        model = GPT(GPTConfig(**model_args), verbose=False)
     state_dict = checkpoint["model"]
     for k in list(state_dict.keys()):
         if k.startswith("_orig_mod."):
