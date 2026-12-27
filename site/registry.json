@@ -90,11 +90,57 @@
         "mlp": "GELU (2048) -> xIELU (1792, iso-param)",
         "optimizer": "AdamW -> NorMuon + Polar Express + CWD",
         "schedule": "Cosine -> WSD (15% cooldown)",
-        "precision": "BF16 -> FP16 + fp16_accum + Triton Linear CE"
+        "loss": "Explicit CE -> Triton Fused Chunked Linear CE"
       },
       "question": "How much lower can validation bpb go at identical 51M params and 327.7M tokens when combining 2025-2026 Tier-1 architecture, optimizer, and kernel upgrades?",
-      "hypothesis": "Validation bpb drops by at least 0.05 against the 51M GPT-2 baseline while running faster per step on RTX 3060.",
-      "abstract": "Iso-parameter (51.08M vs 51.19M) and iso-token (327.7M) upgrade combining RMSNorm, RoPE, QK-Norm, Qwen3 G1 Gated Attention, Canon-ABCD, Value Residual, Block AttnRes, xIELU, NorMuon with 5-step Polar Express and Cautious Weight Decay, WSD schedule, and our fused Triton chunked linear CE kernel in FP16-accum mode (52k tok/s on RTX 3060).",
+      "hypothesis": "Validation bpb drops by at least 0.05 against the 51M GPT-2 baseline while fitting comfortably on a single 12 GB RTX 3060.",
+      "abstract": "Iso-parameter (51.08M vs 51.19M) and iso-token (327.7M) upgrade combining RMSNorm, RoPE, QK-Norm, Qwen3 G1 Gated Attention, Canon-ABCD, Value Residual, Block AttnRes, xIELU, NorMuon with 5-step Polar Express and Cautious Weight Decay, WSD schedule, and our fused Triton chunked linear CE kernel. Switched cleanly from FP16-accum to BF16 at step 6,500 after quadratic xIELU + high-LR WSD approached the FP16 dynamic range ceiling.",
+      "model_family": "ModernGPT",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "modern_gpt_bpe8k_wikitext103",
+      "title": "ModernGPT 50.5M (8K FineWeb BPE, 12L/576d)",
+      "date": "2026-12-27",
+      "plane": "wikitext103",
+      "parent": "modern_gpt_wikitext103",
+      "run_dir": "runs/modern_gpt_bpe8k_wikitext103",
+      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
+      "target_iters": 11500,
+      "target_params_m": 50.54,
+      "edge_label": "+ 8K FineWeb BPE, 12L/576d",
+      "changed": {
+        "tokenizer": "GPT-2 50K BPE -> FineWeb-Edu 8,192 BPE (zero WikiText leakage)",
+        "architecture": "8L/8H/512d (25.3M body) -> 12L/9H/576d, mlp=1856 (45.8M body)",
+        "embedding_share": "50.4% (25.8M) -> 9.3% (4.7M), total 50.54M <= 51.08M",
+        "budget": "Exact iso-byte (~1.516 GB text) & BF16 + Triton Linear CE"
+      },
+      "question": "At a fixed ~51M parameter and ~1.516 GB byte budget, how much does shrinking the vocabulary from 50K to 8K and reinvesting 21M parameters into a deeper/wider Transformer body reduce validation bpb?",
+      "hypothesis": "Reclaiming 21M embedding parameters into a 12L/576d body cuts validation bpb significantly below the 50K ModernGPT run while accelerating per-step throughput.",
+      "abstract": "Tests vocabulary scaling laws (Tao et al. NeurIPS 2024; OpenAI Parameter Golf 2026) at 50M scale. Trains a clean 8,192-vocab byte-level BPE tokenizer on FineWeb-Edu (zero WikiText leakage), shrinks tied embedding/lm_head from 25.8M to 4.7M params, and reinvests the budget into a 12-layer, 576-dim ModernGPT (45.8M body, 50.54M total).",
+      "model_family": "ModernGPT",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "modern_gpt_superbpe8k_wikitext103",
+      "title": "ModernGPT 50.5M (8K SuperBPE, 12L/576d)",
+      "date": "2026-12-27",
+      "plane": "wikitext103",
+      "parent": "modern_gpt_bpe8k_wikitext103",
+      "run_dir": "runs/modern_gpt_superbpe8k_wikitext103",
+      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
+      "target_iters": 10000,
+      "target_params_m": 50.54,
+      "edge_label": "+ SuperBPE (6144 -> 8192)",
+      "changed": {
+        "tokenizer": "8K Standard BPE -> 8K Two-Stage SuperBPE (6,144 subwords + 2,047 superwords)",
+        "pretokenization": "Stage 2 drops whitespace split so common phrases merge across spaces",
+        "architecture": "Identical 12L/9H/576d, mlp=1856 (50.54M total, 45.82M body)",
+        "budget": "Exact iso-byte (~1.516 GB text) on WikiText-103"
+      },
+      "question": "At identical 8,192 vocabulary, 50.54M parameters, and ~1.516 GB byte budget, does two-stage cross-whitespace SuperBPE beat standard BPE in validation bpb and wall-clock efficiency?",
+      "hypothesis": "SuperBPE packs more bytes into each 512-token context window, cuts total training steps needed for 1.516 GB of text, and improves validation bpb over standard 8K BPE.",
+      "abstract": "Direct head-to-head comparison of two-stage SuperBPE (Liu et al. Mar 2025) against standard BPE at identical 8,192 vocab and identical 12L/9H/576d ModernGPT architecture. Stage 1 trains 6,144 within-word subwords on FineWeb-Edu; Stage 2 drops whitespace splitting and learns 2,047 cross-whitespace superwords.",
       "model_family": "ModernGPT",
       "optimizer": "NorMuon+AdamW"
     },
@@ -256,6 +302,34 @@
       ]
     },
     {
+      "name": "Vocab Scaling (8K FineWeb BPE)",
+      "kind": "Tokenizer",
+      "status": "Implemented",
+      "summary": "Shrinks vocabulary from GPT-2's 50,304 to 8,192 (Tao et al. NeurIPS 2024; Parameter Golf 2026) trained on FineWeb-Edu, cutting tied embedding/lm_head share from 50.4% to 9.3% and reinvesting 21M params into a deeper 12L/576d body.",
+      "plus": [
+        "Nearly doubles Transformer body capacity (25.3M -> 45.8M) at strictly <= 51M total params",
+        "6.1x smaller lm_head slashes output projection and cross-entropy memory and latency",
+        "Explicit pure-Python BPE path verified bit-for-bit against fast Rust backend"
+      ],
+      "minus": [
+        "Lower bytes/token (~15-20% more tokens for the same text), shortening effective character span per 512-token window"
+      ]
+    },
+    {
+      "name": "SuperBPE (Two-Stage Cross-Whitespace BPE)",
+      "kind": "Tokenizer",
+      "status": "Implemented",
+      "summary": "Trains standard within-word BPE up to 6,144 subwords, then drops whitespace splitting and continues BPE merging to 8,192 so frequent multi-word phrases become single superword tokens (Liu et al., Mar 2025).",
+      "plus": [
+        "Higher bytes/token at the exact same 8,192 vocab — packs more context into 512 tokens",
+        "Requires fewer optimizer steps and less compute to cover the same byte budget",
+        "Unified ordered merge list runs natively in both Rust and explicit Python decoders"
+      ],
+      "minus": [
+        "Dedicating 25% of an 8K vocab to multi-word phrases leaves slightly fewer subwords for rare words"
+      ]
+    },
+    {
       "name": "mHC (Manifold-Constrained Hyper-Connections)",
       "kind": "Residual Stream",
       "status": "Planned (Phase 2)",
@@ -387,6 +461,18 @@
       "meta": "Nov 2024 · arXiv:2411.13010",
       "tag": "Implemented",
       "finding": "Trainable piecewise activation beats both SwiGLU and ReLU^2 on FineWeb-Edu while using only 2 MLP linear layers instead of 3."
+    },
+    {
+      "title": "Scaling Laws with Vocabulary: Larger Models Deserve Larger Vocabularies",
+      "meta": "Tao et al. · NeurIPS 2024 · arXiv:2407.13623",
+      "tag": "Implemented",
+      "finding": "Vocabulary size should scale with non-embedding compute; at ~50M scale, 8K-16K outperforms 50K by freeing massive embedding capacity for deeper blocks."
+    },
+    {
+      "title": "SuperBPE: Space Travel for Language Models",
+      "meta": "Liu et al. · Mar 2025 · arXiv:2503.13423",
+      "tag": "Implemented",
+      "finding": "Two-stage curriculum learning merges across whitespace after subword pretraining, cutting token counts up to 33% and improving downstream accuracy at matched compute."
     },
     {
       "title": "mHC: Manifold-Constrained Hyper-Connections",

@@ -12,7 +12,7 @@ import pyarrow.parquet as pq
 import torch
 from tqdm import tqdm
 
-from ai_playground.lib.tokenizers import CharTokenizer, GPT2BPETokenizer, Tokenizer
+from ai_playground.lib.tokenizers import CharTokenizer, CustomBPETokenizer, GPT2BPETokenizer, Tokenizer
 
 TINYSHAKESPEARE_URL = (
     "https://raw.githubusercontent.com/karpathy/char-rnn/master/data/tinyshakespeare/input.txt"
@@ -70,23 +70,44 @@ def _encode_parquet_shards(
     total_bytes = 0
     buf: list[int] = []
     flush_threshold = 2_000_000
+    encode_batch = getattr(tokenizer, "encode_batch", None)
 
     with open(out_bin, "wb") as fout:
         for path in shard_paths:
             pf = pq.ParquetFile(path)
             pbar = tqdm(total=pf.metadata.num_rows, desc=f"Tokenizing {path.name}", unit="rows")
             for batch in pf.iter_batches(batch_size=4096, columns=[text_column]):
-                rows = batch.column(0).to_pylist()
-                chunk = "".join(r for r in rows if r)
-                if chunk:
-                    total_bytes += len(chunk.encode("utf-8"))
-                    ids = tokenizer.encode(chunk)
-                    buf.extend(ids)
-                    total_tokens += len(ids)
+                rows = [r for r in batch.column(0).to_pylist() if r]
+                if rows:
+                    if encode_batch is not None:
+                        # Group rows into ~64KB chunks so cross-row newlines stay intact while using all CPU cores.
+                        chunks: list[str] = []
+                        cur: list[str] = []
+                        cur_len = 0
+                        for r in rows:
+                            cur.append(r)
+                            cur_len += len(r)
+                            if cur_len >= 65536:
+                                chunks.append("".join(cur))
+                                cur.clear()
+                                cur_len = 0
+                        if cur:
+                            chunks.append("".join(cur))
+                        for c in chunks:
+                            total_bytes += len(c.encode("utf-8"))
+                        for ids in encode_batch(chunks, num_threads=8):
+                            buf.extend(ids)
+                            total_tokens += len(ids)
+                    else:
+                        chunk = "".join(rows)
+                        total_bytes += len(chunk.encode("utf-8"))
+                        ids = tokenizer.encode(chunk)
+                        buf.extend(ids)
+                        total_tokens += len(ids)
                     if len(buf) >= flush_threshold:
                         np.asarray(buf, dtype=np.uint16).tofile(fout)
                         buf.clear()
-                pbar.update(len(rows))
+                pbar.update(len(batch))
             pbar.close()
         if buf:
             np.asarray(buf, dtype=np.uint16).tofile(fout)
@@ -160,6 +181,84 @@ def _encode_parquet_split(
     return n_train, n_val, val_bytes
 
 
+def _stream_fineweb_train_docs(
+    parquet_path: Path,
+    skip_docs: int = 5000,
+    max_bytes: int = 64_000_000,
+    text_column: str = "text",
+) -> list[str]:
+    """Read clean FineWeb-Edu training documents while skipping the validation prefix."""
+    pf = pq.ParquetFile(parquet_path)
+    docs: list[str] = []
+    seen_docs = 0
+    total_bytes = 0
+    for batch in pf.iter_batches(batch_size=2048, columns=[text_column]):
+        for doc in batch.column(0).to_pylist():
+            if not doc:
+                continue
+            seen_docs += 1
+            if seen_docs <= skip_docs:
+                continue
+            docs.append(doc)
+            total_bytes += len(doc.encode("utf-8"))
+            if total_bytes >= max_bytes:
+                return docs
+    return docs
+
+
+def prepare_fineweb_tokenizer(
+    name: str,
+    mode: str = "bpe",
+    vocab_size: int = 8192,
+    stage1_vocab_size: int | None = None,
+    train_bytes: int = 64_000_000,
+    stage2_bytes: int = 24_000_000,
+    data_root: str | Path = "data",
+) -> CustomBPETokenizer:
+    """Load or train a CustomBPETokenizer on the FineWeb-Edu training split (zero val leakage)."""
+    tok_dir = Path(data_root) / "tokenizers"
+    tok_path = tok_dir / f"{name}.json"
+    if tok_path.exists():
+        return CustomBPETokenizer.load(tok_path)
+
+    raw_parquet = Path(data_root) / "fineweb_edu" / "raw" / FINEWEB_EDU_SHARDS[0]
+    if not raw_parquet.exists():
+        download_file(f"{FINEWEB_EDU_BASE_URL}/{FINEWEB_EDU_SHARDS[0]}", raw_parquet)
+
+    print(
+        f"Training tokenizer '{name}' (mode={mode}, vocab={vocab_size}) "
+        f"on FineWeb-Edu train split..."
+    )
+    budget = stage2_bytes if mode == "superbpe" else train_bytes
+    docs = _stream_fineweb_train_docs(raw_parquet, skip_docs=5000, max_bytes=budget)
+    tok = CustomBPETokenizer.train(
+        texts=docs,
+        vocab_size=vocab_size,
+        mode=mode,
+        stage1_vocab_size=stage1_vocab_size,
+        name=name,
+    )
+    tok.save(tok_path)
+    print(f"Saved tokenizer '{name}' (vocab={tok.vocab_size}) -> {tok_path}")
+    return tok
+
+
+CUSTOM_TOKENIZER_SPECS: dict[str, dict] = {
+    "bpe8k": {
+        "tok_name": "bpe_8k_fineweb",
+        "mode": "bpe",
+        "vocab_size": 8192,
+        "stage1_vocab_size": None,
+    },
+    "superbpe8k": {
+        "tok_name": "superbpe_8k_fineweb",
+        "mode": "superbpe",
+        "vocab_size": 8192,
+        "stage1_vocab_size": 6144,
+    },
+}
+
+
 def prepare_dataset(
     name: str = "shakespeare_char",
     data_root: str | Path = "data",
@@ -201,10 +300,24 @@ def prepare_dataset(
         )
         return out_dir, tokenizer
 
-    if name == "wikitext103":
+    if name == "wikitext103" or name.startswith("wikitext103_"):
         if tokenizer is None:
-            tokenizer = GPT2BPETokenizer("gpt2")
-        raw_dir = out_dir / "raw"
+            suffix = name[len("wikitext103_") :] if name.startswith("wikitext103_") else ""
+            if suffix in CUSTOM_TOKENIZER_SPECS:
+                spec = CUSTOM_TOKENIZER_SPECS[suffix]
+                tokenizer = prepare_fineweb_tokenizer(
+                    name=spec["tok_name"],
+                    mode=spec["mode"],
+                    vocab_size=spec["vocab_size"],
+                    stage1_vocab_size=spec["stage1_vocab_size"],
+                    data_root=data_root,
+                )
+            elif not suffix:
+                tokenizer = GPT2BPETokenizer("gpt2")
+            else:
+                raise ValueError(f"Unsupported dataset variant: {name}")
+        # Share raw parquet shards with base wikitext103 directory to avoid duplicate downloads.
+        raw_dir = Path(data_root) / "wikitext103" / "raw"
         train_shards = [
             download_file(f"{WIKITEXT103_BASE_URL}/{f}", raw_dir / f)
             for f in WIKITEXT103_TRAIN_SHARDS
@@ -213,10 +326,18 @@ def prepare_dataset(
             download_file(f"{WIKITEXT103_BASE_URL}/{f}", raw_dir / f)
             for f in WIKITEXT103_VAL_SHARDS
         ]
-        n_train, _ = _encode_parquet_shards(train_shards, tokenizer, train_bin)
+        n_train, train_bytes = _encode_parquet_shards(train_shards, tokenizer, train_bin)
         n_val, val_bytes = _encode_parquet_shards(val_shards, tokenizer, val_bin)
         bytes_per_token = val_bytes / max(n_val, 1)
-        _save_meta(meta_path, tokenizer, bytes_per_token, n_train, n_val)
+        _save_meta(
+            meta_path,
+            tokenizer,
+            bytes_per_token,
+            n_train,
+            n_val,
+            train_bytes=train_bytes,
+            val_bytes=val_bytes,
+        )
         print(
             f"Prepared {out_dir}: vocab_size={tokenizer.vocab_size:,}, "
             f"train={n_train:,} tokens, val={n_val:,} tokens, "
@@ -224,10 +345,23 @@ def prepare_dataset(
         )
         return out_dir, tokenizer
 
-    if name == "fineweb_edu":
+    if name == "fineweb_edu" or name.startswith("fineweb_edu_"):
         if tokenizer is None:
-            tokenizer = GPT2BPETokenizer("gpt2")
-        raw_dir = out_dir / "raw"
+            suffix = name[len("fineweb_edu_") :] if name.startswith("fineweb_edu_") else ""
+            if suffix in CUSTOM_TOKENIZER_SPECS:
+                spec = CUSTOM_TOKENIZER_SPECS[suffix]
+                tokenizer = prepare_fineweb_tokenizer(
+                    name=spec["tok_name"],
+                    mode=spec["mode"],
+                    vocab_size=spec["vocab_size"],
+                    stage1_vocab_size=spec["stage1_vocab_size"],
+                    data_root=data_root,
+                )
+            elif not suffix:
+                tokenizer = GPT2BPETokenizer("gpt2")
+            else:
+                raise ValueError(f"Unsupported dataset variant: {name}")
+        raw_dir = Path(data_root) / "fineweb_edu" / "raw"
         shards = [
             download_file(f"{FINEWEB_EDU_BASE_URL}/{f}", raw_dir / f)
             for f in FINEWEB_EDU_SHARDS
@@ -236,7 +370,7 @@ def prepare_dataset(
             shards, tokenizer, train_bin, val_bin, val_target_tokens=2_000_000
         )
         bytes_per_token = val_bytes / max(n_val, 1)
-        _save_meta(meta_path, tokenizer, bytes_per_token, n_train, n_val)
+        _save_meta(meta_path, tokenizer, bytes_per_token, n_train, n_val, val_bytes=val_bytes)
         print(
             f"Prepared {out_dir}: vocab_size={tokenizer.vocab_size:,}, "
             f"train={n_train:,} tokens, val={n_val:,} tokens, "
@@ -253,6 +387,8 @@ def _save_meta(
     bytes_per_token: float,
     train_tokens: int,
     val_tokens: int,
+    train_bytes: int | None = None,
+    val_bytes: int | None = None,
 ) -> None:
     if isinstance(tokenizer, CharTokenizer):
         meta = {
@@ -260,6 +396,20 @@ def _save_meta(
             "vocab_size": tokenizer.vocab_size,
             "itos": tokenizer.itos,
             "stoi": tokenizer.stoi,
+            "bytes_per_token": bytes_per_token,
+            "train_tokens": train_tokens,
+            "val_tokens": val_tokens,
+        }
+    elif isinstance(tokenizer, CustomBPETokenizer):
+        tok_file = meta_path.parent / "tokenizer.json"
+        tokenizer.save(tok_file)
+        meta = {
+            "tokenizer": "custom_bpe",
+            "name": tokenizer.name,
+            "mode": tokenizer.mode,
+            "stage1_vocab_size": tokenizer.stage1_vocab_size,
+            "tokenizer_file": tok_file.name,
+            "vocab_size": tokenizer.vocab_size,
             "bytes_per_token": bytes_per_token,
             "train_tokens": train_tokens,
             "val_tokens": val_tokens,
@@ -273,6 +423,10 @@ def _save_meta(
             "train_tokens": train_tokens,
             "val_tokens": val_tokens,
         }
+    if train_bytes is not None:
+        meta["train_bytes"] = train_bytes
+    if val_bytes is not None:
+        meta["val_bytes"] = val_bytes
     with open(meta_path, "wb") as f:
         pickle.dump(meta, f)
 
@@ -283,8 +437,13 @@ def load_meta(meta_path: str | Path) -> dict:
 
 
 def load_tokenizer_from_meta(meta_path: str | Path) -> Tokenizer:
+    meta_path = Path(meta_path)
     meta = load_meta(meta_path)
-    if meta.get("tokenizer") == "bpe":
+    tok_type = meta.get("tokenizer")
+    if tok_type == "custom_bpe":
+        tok_file = meta_path.parent / meta.get("tokenizer_file", "tokenizer.json")
+        return CustomBPETokenizer.load(tok_file)
+    if tok_type == "bpe":
         return GPT2BPETokenizer(meta.get("encoding_name", "gpt2"))
     return CharTokenizer.load(meta_path)
 
@@ -347,7 +506,16 @@ def main() -> None:
     parser.add_argument(
         "--dataset",
         default="shakespeare_char",
-        choices=["shakespeare_char", "shakespeare", "wikitext103", "fineweb_edu"],
+        choices=[
+            "shakespeare_char",
+            "shakespeare",
+            "wikitext103",
+            "wikitext103_bpe8k",
+            "wikitext103_superbpe8k",
+            "fineweb_edu",
+            "fineweb_edu_bpe8k",
+            "fineweb_edu_superbpe8k",
+        ],
     )
     parser.add_argument("--data-root", default="data")
     args = parser.parse_args()

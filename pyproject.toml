@@ -10,6 +10,7 @@ dependencies = [
     "torch",
     "numpy",
     "tiktoken",
+    "tokenizers<1.0",
     "pyarrow",
     "requests",
     "tqdm",

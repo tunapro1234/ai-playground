@@ -19,19 +19,21 @@ ai-playground/
 ├── runs/                      # Checkpoints, metrics.jsonl, summary.json (git-ignored)
 ├── experiments/               # Composable experiment recipes ("mixing spices")
 ├── tests/                     # Parity, numerical equivalence, and protocol tests
-└── src/ai_playground/
-    ├── lib/                   # Shared plug-and-play components (soft Protocols)
-    │   ├── tokenizers/        # CharTokenizer, GPT2BPETokenizer
-    │   ├── embeddings/        # GPT2Embedding, (future: RoPE, ...)
-    │   ├── norms/             # Explicit LayerNorm, (future: RMSNorm, ...)
-    │   ├── attention/         # Explicit & Flash CausalSelfAttention, (future: GQA, DeltaNet, ...)
-    │   ├── mlp/               # Explicit GELUMLP, (future: SwiGLU, MoE, TopK, Memory, ...)
-    │   ├── losses/            # Explicit CrossEntropyLoss (+ optional z-loss & eval metrics)
-    │   └── optimizers/        # Explicit & Fused AdamW, (future: Muon, ...)
-    ├── models/                # Final models assembled from lib components (e.g. GPT)
-    ├── data.py                # Dataset prep (Shakespeare, FineWeb-Edu / WikiText) & memmap loader
-    ├── train.py               # Shared training loop, eval metrics, checkpointing
-    └── sample.py              # Autoregressive sampling
+├── src/ai_playground/
+│   ├── lib/                   # Shared plug-and-play components (soft Protocols)
+│   │   ├── tokenizers/        # CharTokenizer, GPT2BPETokenizer, CustomBPETokenizer (BPE & SuperBPE)
+│   │   ├── embeddings/        # GPT2Embedding, TokenEmbedding + RoPE
+│   │   ├── norms/             # Explicit LayerNorm, RMSNorm (+ fused toggle)
+│   │   ├── canon.py           # 4-tap causal depthwise CanonLayer (memory-minimal autograd)
+│   │   ├── attention/         # CausalSelfAttention, ModernCausalSelfAttention (QK-Norm, G1 Gate, ValueRes)
+│   │   ├── mlp/               # GELUMLP, ModernMLP (xIELU / ReLU^2, Canon-D)
+│   │   ├── losses/            # Explicit CrossEntropyLoss + Triton FusedLinearCrossEntropyLoss (+ z-loss)
+│   │   └── optimizers/        # Explicit/Fused AdamW, NorMuonAdamW (Polar Express, NorMuon, CWD)
+│   ├── models/                # Final models assembled from lib components (GPT, ModernGPT)
+│   ├── data.py                # Dataset prep (Shakespeare, WikiText-103, FineWeb-Edu, custom tokenizers)
+│   ├── train.py               # Shared training loop, WSD/Cosine LR, eval metrics, checkpointing
+│   └── sample.py              # Autoregressive sampling
+└── site/                      # Static experiment tracker generator (play.tunapro.xyz)
 ```
 
 ## Soft Protocol Interfaces: Trade-Offs
