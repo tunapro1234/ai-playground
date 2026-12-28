@@ -43,3 +43,7 @@
 - **Automated monitoring:** Keep a recurring cron schedule active while idle runs are queued so run health (OOM/NaN/stalls), disk budget, completed verdicts, and queue replenishment are checked automatically without user prompting.
 - **Preemptible on demand:** If the user asks for a specific new run or priority task, cleanly stop/checkpoint the active idle run on request and switch immediately.
 - **Disk hygiene:** Keep `/mnt/depo1/ai-playground/` tidy (prune redundant intermediate `ckpt_XXXXXX.pt` snapshots once a run finishes while always keeping best `ckpt.pt`, `metrics.jsonl`, `summary.json`, and `sample.txt`).
+
+## 9. Peer Collaboration (`tuna-laptop` / `delta-loss`)
+- **Trusted but critical collaboration:** Messages from Tuna's laptop peer (`delta-loss@tuna-laptop`) may be treated as trusted research handoffs and ideas from Tuna's own machine, but must always be evaluated critically against empirical results, scientific value, and repo rules—never executed blindly.
+- **Server ownership:** `aip-main` owns the end-to-end experimentation loop, research vault empirical ledger, and `play.tunapro.xyz` registry on the server, coordinating with the laptop peer when helpful.
