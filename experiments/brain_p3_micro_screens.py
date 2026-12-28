@@ -23,6 +23,7 @@ from __future__ import annotations
 import argparse
 import json
 import math
+import pickle
 import time
 from pathlib import Path
 from typing import Any
@@ -31,7 +32,7 @@ import numpy as np
 import torch
 import torch.nn.functional as F
 
-from ai_playground.lib.data import MemmapLoader
+from ai_playground.data import MemmapLoader
 from ai_playground.lib.optimizers import NorMuonAdamWBuilder
 from ai_playground.lib.plasticity.metrics import activation_geometry
 from ai_playground.lib.tokenizers import CustomBPETokenizer
@@ -40,14 +41,14 @@ from ai_playground.train import TrainConfig, train
 
 
 DATA_DIR = Path("data/wikitext103_superbpe8k")
-TOK_META = DATA_DIR / "meta.json"
+TOK_META = DATA_DIR / "meta.pkl"
 
 
 def _load_bpb_factor() -> tuple[float, int]:
-    meta = json.loads(TOK_META.read_text(encoding="utf-8"))
-    bpt = float(meta["val_bytes_per_token"])
+    with TOK_META.open("rb") as f:
+        meta = pickle.load(f)
+    bpt = float(meta["bytes_per_token"])
     vocab_size = int(meta["vocab_size"])
-    # Pad vocab to multiple of 64 for Tensor Core alignment
     padded_v = ((vocab_size + 63) // 64) * 64
     return bpt, padded_v
 
@@ -163,7 +164,17 @@ def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.devi
 
     print(f"\n================ P3 MICRO-SCREEN: {variant} ({n_params/1e6:.2f}M params) ================", flush=True)
     loader = MemmapLoader(data_dir=DATA_DIR, block_size=512, batch_size=16, device=str(device))
-    opt_builder = NorMuonAdamWBuilder(muon_lr=0.015, adam_lr=2.5e-3, weight_decay=0.02, verbose=False)
+    opt_builder = NorMuonAdamWBuilder(
+        muon_lr=0.015,
+        adam_lr=2.5e-3,
+        muon_weight_decay=0.1,
+        adam_weight_decay=0.01,
+        ortho_method="polar_express",
+        ortho_steps=5,
+        use_normuon=True,
+        cautious_wd=True,
+        verbose=False,
+    )
     train_cfg = TrainConfig(
         out_dir=str(out_dir),
         dataset="wikitext103_superbpe8k",
@@ -172,21 +183,24 @@ def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.devi
         log_interval=100,
         always_save_checkpoint=False,
         save_interval=max_iters,
+        gradient_accumulation_steps=4,
         batch_size=16,
-        grad_accum_steps=4,
         block_size=512,
         learning_rate=0.015,
         max_iters=max_iters,
+        decay_lr=True,
         lr_schedule="wsd",
         wsd_decay_frac=0.20,
         warmup_iters=150,
         lr_decay_iters=max_iters,
         min_lr=1.5e-4,
+        grad_clip=1.0,
         seed=1337,
         device=str(device),
         dtype="bfloat16",
+        allow_fp16_accumulation=False,
         compile=False,
-        bytes_per_token=bpt,
+        rich_eval=True,
     )
     t0 = time.perf_counter()
     summary = train(model, loader, opt_builder, train_cfg)
