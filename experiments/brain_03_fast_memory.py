@@ -58,9 +58,11 @@ def _sample_train_chunks(wt_train_bin: str, n_chunks: int = 32, chunk_len: int =
 def main() -> None:
     parser = argparse.ArgumentParser(description="Piece 3 Sparse Fast Memory Suite D Experiment")
     parser.add_argument("--ckpt", type=str, default=DEFAULT_CKPT)
-    parser.add_argument("--eta", type=float, default=1.2)
+    parser.add_argument("--eta", type=float, default=0.8)
+    parser.add_argument("--slot-reg", type=float, default=0.25)
+    parser.add_argument("--frob-cap", type=float, default=12.0)
     parser.add_argument("--top-k", type=int, default=128)
-    parser.add_argument("--inner-steps", type=int, default=2)
+    parser.add_argument("--inner-steps", type=int, default=4)
     parser.add_argument("--alpha-null", type=float, default=0.8)
     parser.add_argument("--out-dir", type=str, default="runs/brain_03_piece3")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
@@ -88,6 +90,8 @@ def main() -> None:
             target_layers=(3, 4),
             top_k=args.top_k,
             eta=args.eta,
+            slot_reg=args.slot_reg,
+            frob_cap=args.frob_cap,
             inner_steps=args.inner_steps,
             alpha_null=0.0,
         ),
@@ -103,6 +107,8 @@ def main() -> None:
             target_layers=(3, 4),
             top_k=args.top_k,
             eta=args.eta,
+            slot_reg=args.slot_reg,
+            frob_cap=args.frob_cap,
             inner_steps=args.inner_steps,
             alpha_null=alpha_null,
             gate_mode=gate_mode,

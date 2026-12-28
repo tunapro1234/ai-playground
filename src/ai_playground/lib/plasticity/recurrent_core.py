@@ -48,26 +48,36 @@ class RecurrentMiddleCore(nn.Module):
         max_step_embeds: int = 8,
         beta_inj_init: float = 0.25,
         feedback: bool = True,
+        use_refine: bool = True,
     ) -> None:
         super().__init__()
         self.n_embd = n_embd
         self.mix_dim = mix_dim
         self.max_step_embeds = max_step_embeds
         self.feedback = feedback
+        self.use_refine = use_refine
 
         # Input re-injection mixer: [LN(x_0); LN(h_{r-1})] -> mix_dim -> n_embd
+        # Normalized with ln_inj and matched to RMS(x_0) so feedback enters blocks[2] at full
+        # manifold scale (~15.7 on our 51M GPT) instead of vanishing at 0.5% of ||x_0||!
         self.ln_pre = LayerNorm(n_embd, bias=False)
         self.ln_state = LayerNorm(n_embd, bias=False)
         self.w_mix = nn.Linear(2 * n_embd, mix_dim, bias=False)
         self.w_inj = nn.Linear(mix_dim, n_embd, bias=False)
+        self.ln_inj = LayerNorm(n_embd, bias=False)
         self.step_embed = nn.Embedding(max_step_embeds, mix_dim)
         # Non-zero beta_inj avoids double-zero dead saddle while keeping step-0 exact identity
         self.beta_inj = nn.Parameter(torch.full((n_embd,), float(beta_inj_init)))
 
-        # Proposal refinement head on middle canvas output
-        self.ln_out = LayerNorm(n_embd, bias=False)
-        self.w_refine_down = nn.Linear(n_embd, mix_dim, bias=False)
-        self.w_refine_up = nn.Linear(mix_dim, n_embd, bias=False)
+        # Optional proposal refinement head on middle canvas output
+        if use_refine:
+            self.ln_out: nn.Module | None = LayerNorm(n_embd, bias=False)
+            self.w_refine_down: nn.Linear | None = nn.Linear(n_embd, mix_dim, bias=False)
+            self.w_refine_up: nn.Linear | None = nn.Linear(mix_dim, n_embd, bias=False)
+        else:
+            self.ln_out = None
+            self.w_refine_down = None
+            self.w_refine_up = None
 
         # Token-adaptive contractive gate: |g_r| < 0.5, exact 0.0 at init via alpha_steps=0
         self.ln_gate_prev = LayerNorm(n_embd, bias=False)
@@ -81,8 +91,9 @@ class RecurrentMiddleCore(nn.Module):
         nn.init.normal_(self.w_mix.weight, mean=0.0, std=0.02)
         nn.init.normal_(self.w_inj.weight, mean=0.0, std=0.02 / math.sqrt(self.mix_dim))
         nn.init.normal_(self.step_embed.weight, mean=0.0, std=0.02)
-        nn.init.normal_(self.w_refine_down.weight, mean=0.0, std=0.02)
-        nn.init.normal_(self.w_refine_up.weight, mean=0.0, std=0.02 / math.sqrt(self.mix_dim))
+        if self.w_refine_down is not None and self.w_refine_up is not None:
+            nn.init.normal_(self.w_refine_down.weight, mean=0.0, std=0.02)
+            nn.init.normal_(self.w_refine_up.weight, mean=0.0, std=0.02 / math.sqrt(self.mix_dim))
         nn.init.normal_(self.w_gate.weight, mean=0.0, std=0.02)
         nn.init.zeros_(self.w_gate.bias)
         nn.init.zeros_(self.alpha_steps)
@@ -113,6 +124,7 @@ class RecurrentMiddleCore(nn.Module):
             return h_prev, states
 
         ln_x0 = self.ln_pre(x_0)
+        x0_rms = torch.sqrt((x_0.float() ** 2).mean(dim=-1, keepdim=True) + 1e-6).to(x_0.dtype)
         beta = torch.tanh(self.beta_inj).to(x_0.dtype)
 
         for r in range(2, num_steps + 1):
@@ -129,11 +141,15 @@ class RecurrentMiddleCore(nn.Module):
                 state_in = h_prev
 
             mix_in = torch.cat([ln_x0, self.ln_state(state_in)], dim=-1)
-            inj = self.w_inj(F.gelu(self.w_mix(mix_in) + step_e))
+            inj_raw = self.w_inj(F.gelu(self.w_mix(mix_in) + step_e))
+            inj = self.ln_inj(inj_raw) * x0_rms
             u_r = x_0 + beta * inj
 
             y_r = middle_fn(u_r, False)
-            p_r = y_r + self.w_refine_up(F.gelu(self.w_refine_down(self.ln_out(y_r))))
+            if self.use_refine and self.ln_out is not None and self.w_refine_down is not None and self.w_refine_up is not None:
+                p_r = y_r + self.w_refine_up(F.gelu(self.w_refine_down(self.ln_out(y_r))))
+            else:
+                p_r = y_r
 
             gate_in = torch.cat([self.ln_gate_prev(h_prev), self.ln_gate_prop(p_r)], dim=-1)
             alpha_r = 0.5 * torch.tanh(self.alpha_steps[step_idx]).to(x_0.dtype)

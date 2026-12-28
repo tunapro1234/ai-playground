@@ -120,9 +120,12 @@ def main() -> None:
     parser = argparse.ArgumentParser(description="Step 4 Integrated PlasticGPT (Pieces 1 + 2 + 3)")
     parser.add_argument("--ckpt", type=str, default=DEFAULT_CKPT)
     parser.add_argument("--sensor-ckpt", type=str, default="runs/brain_01_piece1/sensor.pt")
-    parser.add_argument("--recurrent-ckpt", type=str, default="runs/brain_02_piece2/recurrent_full.pt")
+    parser.add_argument("--recurrent-ckpt", type=str, default="runs/brain_02b_unfrozen_v2/unfrozen_recurrent_full.pt")
     parser.add_argument("--subspace-ckpt", type=str, default="runs/brain_03_piece3/fast_memory_subspace.pt")
-    parser.add_argument("--eta", type=float, default=1.2)
+    parser.add_argument("--eta", type=float, default=0.8)
+    parser.add_argument("--slot-reg", type=float, default=0.25)
+    parser.add_argument("--frob-cap", type=float, default=12.0)
+    parser.add_argument("--inner-steps", type=int, default=4)
     parser.add_argument("--alpha-null", type=float, default=0.8)
     parser.add_argument("--out-dir", type=str, default="runs/brain_04_integrated")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
@@ -143,10 +146,16 @@ def main() -> None:
     sensor.load_state_dict(s_ckpt["state_dict"])
     sensor.eval()
 
-    # Load Piece 2 recurrent core
+    # Load Piece 2 recurrent core (supports both frozen-adapter ckpt and unfrozen-middle ckpt)
     r_ckpt = torch.load(args.recurrent_ckpt, map_location="cpu", weights_only=False)
-    rec_core = RecurrentMiddleCore(n_embd=n_embd, mix_dim=256, feedback=True).to(device)
-    rec_core.load_state_dict(r_ckpt["state_dict"])
+    if "middle_blocks" in r_ckpt:
+        for b_idx, b_sd in r_ckpt["middle_blocks"].items():
+            model.backbone.blocks[int(b_idx)].load_state_dict(b_sd)
+        rec_core = RecurrentMiddleCore(n_embd=n_embd, mix_dim=256, feedback=True, use_refine=False).to(device)
+        rec_core.load_state_dict(r_ckpt["core"])
+    else:
+        rec_core = RecurrentMiddleCore(n_embd=n_embd, mix_dim=256, feedback=True, use_refine=True).to(device)
+        rec_core.load_state_dict(r_ckpt["state_dict"])
     rec_core.eval()
 
     # Load Piece 3 fast memory subspace
@@ -155,7 +164,9 @@ def main() -> None:
         target_layers=(3, 4),
         top_k=128,
         eta=args.eta,
-        inner_steps=2,
+        slot_reg=args.slot_reg,
+        frob_cap=args.frob_cap,
+        inner_steps=args.inner_steps,
         alpha_null=args.alpha_null,
         gate_mode="epistemic",
     )

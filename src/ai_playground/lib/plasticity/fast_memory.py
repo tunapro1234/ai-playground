@@ -42,14 +42,15 @@ class FastMemoryConfig:
 
     target_layers: tuple[int, ...] = (3, 4)
     top_k: int = 128  # 128 / 2048 = 6.25% sparse SDR keys
-    eta: float = 0.8  # fast-weight write step size
-    beta_erase: float = 0.05  # delta-rule selective erasure strength
+    eta: float = 0.8  # fast-weight write step size (per-slot ridge normalized)
+    slot_reg: float = 0.25  # per-slot ridge denominator floor (noise-safe + rare-key sharp!)
+    beta_erase: float = 0.08  # delta-rule selective erasure strength
     lambda_min: float = 0.96  # event-driven decay floor when g_bar == 1
-    momentum: float = 0.65  # Titans-style surprise momentum
-    huber_delta: float = 1.5  # MIRAS-Yaad vector Huber error clip norm
-    c_min: float = 8.0  # noise-safe normalizer floor
-    frob_cap: float = 8.0  # Frobenius homeostasis cap per matrix
-    inner_steps: int = 2  # causal delta-rule write passes per chunk (strictly post-eval)
+    momentum: float = 0.50  # Titans-style surprise momentum
+    huber_delta: float = 2.0  # MIRAS-Yaad vector Huber error clip norm
+    c_min: float = 8.0  # minimum chunk gate scale reference
+    frob_cap: float = 12.0  # Frobenius homeostasis cap per matrix
+    inner_steps: int = 4  # causal delta-rule write passes per chunk (strictly post-eval)
     alpha_null: float = 0.0  # AlphaEdit null-space projection strength in [0, 1]
     null_rank: int = 256  # number of protected WikiText principal key directions
     gate_mode: str = "epistemic"  # "ungated", "raw_nll", "random", "epistemic"
@@ -216,18 +217,15 @@ class SalienceGatedFastMemory(nn.Module):
         if g_sum < 1e-4:
             return new_state, self._state_diagnostics(new_state, g_bar)
 
-        # Noise-safe normalizer Z_c = max(sum g_t, C_min)
-        z_c = max(g_sum, cfg.c_min)
-        # Gate-coupled decay & momentum scale
+        # Gate-coupled decay & momentum scale (zero silent erasure during Noisy-TV!)
         decay_c = 1.0 - (1.0 - cfg.lambda_min) * g_bar
         mom_scale = cfg.momentum * min(1.0, g_bar / 0.10)
-        write_scale = cfg.eta * min(1.0, g_bar / 0.05) / float(cfg.inner_steps)
+        # Scale write gently only when total chunk salience is tiny; avoid crushing rare-entity chunks!
+        salience_floor = min(1.0, g_sum / max(1.0, cfg.c_min))
+        write_scale = cfg.eta * salience_floor / float(cfg.inner_steps)
 
-        # Capture fixed detached upstream activations once per chunk (frozen prelude + middle base)
-        # Note: for inner_steps > 1, we re-read M_k on each inner step so the Delta Rule actually
-        # drives the residual error toward zero without overshooting!
+        # Multi-pass error-correcting Delta Rule over sparse SDR keys (strictly post-eval)
         for inner_i in range(cfg.inner_steps):
-            # Forward pass with no-grad to capture exact per-layer inputs and base_mlp_out
             with torch.no_grad(), torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
                 h_cur, _ = model.forward_prelude(x)
                 layer_cache: dict[int, tuple[torch.Tensor, torch.Tensor, torch.Tensor, torch.Tensor]] = {}
@@ -243,7 +241,6 @@ class SalienceGatedFastMemory(nn.Module):
                     else:
                         h_cur = h_attn + blk.mlp.dropout(base_mlp_out)
 
-            # Compute local three-factor top-down error signal for each target layer
             for k in self.target_layers:
                 post_attn_x, base_mlp_out, k_hat, pred_delta = layer_cache[k]
                 delta_leaf = pred_delta.clone().requires_grad_(True)
@@ -262,12 +259,8 @@ class SalienceGatedFastMemory(nn.Module):
                 (grad_delta,) = torch.autograd.grad(gated_loss, delta_leaf)
 
                 with torch.no_grad():
-                    # Top-down target error e_{k,t} = -dL_gated / d(delta_h_{k,t})
-                    # Note: because g_t was already inside gated_loss, divide out g_t safely before
-                    # vector Huber clipping so Huber bounds per-token error direction, then re-apply g_t!
                     e_raw = -grad_delta.squeeze(0).float()  # (T, d)
                     e_norm = torch.linalg.norm(e_raw, dim=-1, keepdim=True).clamp_min(1e-8)
-                    # Scale Huber threshold by g_t so small-gate tokens aren't artificially boosted
                     huber_cap = (cfg.huber_delta * g.unsqueeze(-1)).clamp_min(1e-6)
                     e_huber = e_raw * torch.clamp(huber_cap / e_norm, max=1.0)
 
@@ -275,15 +268,19 @@ class SalienceGatedFastMemory(nn.Module):
                     k_proj = self.project_write_keys(k, k_t)  # (T, d_ff)
                     p_t = pred_delta.squeeze(0).float()  # (T, d)
 
-                    # Exact O(T * d * d_ff) Delta-Rule matmul (zero d_ff x d_ff matrix ever materialized!)
-                    delta_mat = (e_huber.T @ k_proj) / z_c  # (d, d_ff)
-                    erase_mat = ((g.unsqueeze(-1) * p_t).T @ k_proj) / z_c  # (d, d_ff)
+                    # Exact per-slot ridge Delta-Rule normalizer:
+                    #   n_j = sum_t g_t * k_{t,j}^2 + slot_reg
+                    # Prevents common function-word slots from dominating (killing rank-1 collapse)
+                    # while giving rare sparse episodic slots full one-shot write amplitude!
+                    slot_denom = (g.unsqueeze(-1) * (k_t * k_t)).sum(dim=0) + cfg.slot_reg  # (d_ff,)
+
+                    delta_mat = (e_huber.T @ k_proj) / slot_denom.unsqueeze(0)  # (d, d_ff)
+                    erase_mat = ((g.unsqueeze(-1) * p_t).T @ k_proj) / slot_denom.unsqueeze(0)  # (d, d_ff)
 
                     if inner_i == 0:
                         new_state.S[k] = mom_scale * new_state.S[k] + delta_mat
                         m_updated = decay_c * new_state.M[k] - cfg.beta_erase * erase_mat + write_scale * new_state.S[k]
                     else:
-                        # Subsequent inner refinement steps apply pure error-correcting delta step
                         m_updated = new_state.M[k] - cfg.beta_erase * erase_mat + write_scale * delta_mat
 
                     # Frobenius homeostasis cap

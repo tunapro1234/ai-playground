@@ -65,16 +65,24 @@ Every step leaves existing `GPT`, `ModernGPT`, and all 26 original tests untouch
 
 ---
 
-## 4. Empirical Results Ledger (Updated Live After Each GPU Run)
+## 4. Empirical Results Ledger (Measured on RTX 3070 8 GB, 51M WikiText-103 GPT)
 
 | Step / Piece | Key Measured Metrics | Control Comparison | Verdict |
 | :--- | :--- | :--- | :---: |
-| **Step 0: Baseline & Harness** | *Pending GPU run* | Frozen `GPT` (`ckpt.pt`) + cheap baselines | `PENDING` |
-| **Step 1A: Epistemic Surprise Gate** | *Pending GPU run* | vs. Random, Raw-NLL, Band-Pass, Naive LP | `PENDING` |
-| **Step 1B: Layer Consistency Sensor** | *Pending GPU run* | vs. `||h||_2`, Mahalanobis, `||Δ_l||`, `H(p)` | `PENDING` |
-| **Step 2: Recurrent Middle Core** | *Pending GPU run* | vs. Frozen, Flat Control (`r=1`), Feedback-Off Placebo | `PENDING` |
-| **Step 3: Sparse Fast-Weight Memory** | *Pending GPU run* | vs. TTT-Off, SGD, LoRA, RDumb, Ungated, Raw-NLL | `PENDING` |
-| **Step 4: Integrated Core (1+2+3)** | *Pending GPU run* | vs. Individual Pieces | `PENDING` |
+| **Step 0: Baseline & Harness** | Pure `CE = 3.5974` (WT AC), `z^2 = 148.4`, `eRank = 367.2`; Suite A–D baselines locked in 35.4s | Confirmed `naive_bandpass` inversion (`AUC(15%) = 0.000`), `raw_nll` static hijack (`99.8%`), `online_lora` Silent Rank Collapse (`eRank = 3.0, Top1 = 0.98`) | `DONE` |
+| **Step 1A: Epistemic Surprise Gate (`LP_info + Floor`)** | `AUC(comb) = 0.940`, `AUC(15% Unif/Unig) = 0.917`, `14.92x` Shak/Noisy-TV selectivity, `9.87x` Shak/WT, `0.34%` 100%-noise leak, `+28.3σ` shift spike, `hl = 1` | Beat Random (`0.329`), Raw-NLL (`0.667`, `99.8%` leak), Naive Band-Pass (`0.333`, `0.000` on 15% noise), and Naive OOS LP (`0.889`, `24.8%` leak) | **`PASS`** |
+| **Step 1B: Layer Consistency Sensor (2.92M)** | Suite B (`B1–B3`): `AUROC = 1.000`, `Loc = 83.3%`, Clean-Shk `FPR = 6.25%`. **Frontier B5 (60° Delta-Norm-Preserving Rotation):** `AUROC = 1.000`, `Loc = 100%`, `Shk FPR = 0.000`! | Tied zero-param `delta_norm` on B1–B4, then **crushed every baseline on B5 directional rotation** (`delta_norm` dropped to `Loc = 25%` chance & `100%` Shk FPR; `raw_norm` `31%`; `Mahalanobis` `44%`) | **`PASS`** |
+| **Step 2: Recurrent Middle Core (2A, 2B, 2B-v2, 2C)** | **2A (Frozen mid):** `r=2 = 3.5827` vs `flat_r1 = 3.5808` (`dCE_swap = +0.0006`). **2B (Unfrozen mid, `alpha=0`):** exact Step-1 Lock-In (`d_step = 0.000`, `3.5716 == 3.5716`). **2B-v2 (RMS-matched `ln_inj`, `alpha=0.5`):** `r=2 = 3.5711` vs `flat_r1 = 3.5714` (`dCE_swap = 0.0000`). **2C (Multi-Hop `K=1..3 -> 4..6`):** OOD `K=4` ticked `18.0% -> 23.4%` (`r=1 -> 8`) vs `Flat 16.4%`, but `dAcc_swap = -0.008` | **Exposed classic placebo/collapse traps live:** flat `r=1` equal-update controls tied or beat recurrence on static NTP; 51M frozen Prelude/Coda lacks pretrained symbolic induction circuits for multi-hop pointer chasing | **`FAIL`** |
+| **Step 3: Sparse Delta-Rule Fast Memory + AlphaEdit** | **D1 (Post-Context-Clear):** `D1_all = +0.023`, **`D1_rare = +0.138`**, **`D1_spec = +0.029`**. **D3 (Noisy-TV & Forgetting):** `Shk = +0.65 -> +0.62` (**`96%` retention**), **`WT_fgt = +0.0077`**, **`eRank = 249.6`**, **`Top1 = 0.22`**, `NTV_g = 0.047`. **D2 Binding Margin:** `+0.01` (`dist=3`) / `+0.06` (`dist=0`) | Beat `naive_online_sgd` (`3.6x` higher D1 rare recall, `2.9x` higher doc specificity, `10x` lower WT forgetting), `online_lora` (`32x` lower forgetting, cured `eRank = 3.0 -> 249.6` collapse!), `rdumb` (`96%` vs `30%` post-burst), and `ungated/raw_nll/epistemic(alpha=0)` (all exploded to `Top1 = 0.71–0.91`). **D2 diagnosed mechanistically:** 51M L3–L5 MLP keys have `0.83–0.96` cosine collision across different entities in the same syntax! | **`PARTIAL`** |
+| **Step 4: Integrated Core (1A + 1B + 2 + 3)** | Piece 1B -> Piece 2 triggered on `100%` of corrupted vs `25%` of clean chunks (no CE gain because Piece 2 itself had zero repair delta); Piece 1A + 2 + 3 composed cleanly (`D1_spec = +0.028`, `D3_shk = +0.46/+0.58`, `WT_fgt = +0.0085`, `eRank = 242.9`) | Confirmed zero interference between Pieces 1A, 1B, 2, and 3; net value comes from Pieces 1A + 1B + 3 (`AlphaEdit` sparse memory) while Piece 2 awaits stronger 1B+ backbone or from-scratch looped pretraining | **`PARTIAL`** |
+
+---
+
+## 5. Three Frontier Mechanistic Takeaways for Scaling Up
+
+1. **AlphaEdit Null-Space Projection Cures Silent Rank Collapse in Online Fast Weights:** Without `alpha_null = 0.8`, high-plasticity sparse Delta-Rule writes amplified the shared anisotropic WikiText principal cone (`Top1 = 0.71–0.91`, `WT_fgt = +0.15..+0.30`). Projecting write keys orthogonally to the top-256 clean pretraining directions simultaneously boosted `eRank` to `249.6`, cut `Top1` to `0.22`, cut forgetting 20x (`+0.0077`), and unlocked genuine post-context-clear document-specific rare-entity recall (`+0.138` nats, `D1_spec = +0.029`).
+2. **Bidirectional Predictive Coding Uniquely Catches Directional Contradictions:** Simple `||h_k - h_{k-1}||_2` matches trained probes on magnitude-stretching noise, but drops to `25%` random chance on norm- and delta-norm-preserving semantic rotations (`B5`), where `LayerConsistencySensor` stays at `100%` detection, `100%` layer localization, and `0%` clean Shakespeare false positives.
+3. **Why Scaling Backbone & Attention-Key Plasticity Is the Clear Next Frontier:** Both our failures trace back to the same 51M backbone ceiling: (a) middle-layer MLP keys are `83%–96%` syntax-dominated rather than entity-routed (blocking paraphrased `Entity -> Attribute` D2 binding), and (b) 51M WikiText-103 lacks mature induction/pointer-chasing circuits needed for retrofitted latent looping. Next high-leverage steps: graft **Pieces 1A + 1B + 3 (AlphaEdit)** onto a pretrained **1B–3B LLM** (e.g., on Colab H100/A100 or AWS spot) AND add **Attention Key/Value projection fast weights** so entity tokens directly index episodic memory across paraphrases!
 
 ---
 
