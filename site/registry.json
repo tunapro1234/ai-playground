@@ -8,7 +8,7 @@
       "page": "index.html",
       "question": "How low can validation bits-per-byte go on 327.7M tokens of WikiText-103 at a fixed 51M parameter budget?",
       "dataset": "WikiText-103 raw (117.9M train tokens, GPT-2 BPE)",
-      "budget": "51M params · 10,000 iters (327.7M tokens, ~2.78 epochs)",
+      "budget": "51M params \u00b7 10,000 iters (327.7M tokens, ~2.78 epochs)",
       "metric": "Validation bpb (lower is better)",
       "bar": "Vanilla GPT-2 baseline: 1.0408 bpb (ppl 28.17)"
     },
@@ -18,7 +18,7 @@
       "page": "tree-fineweb.html",
       "question": "How low can single-epoch validation bits-per-byte go on 655.4M tokens of FineWeb-Edu at a fixed 51M parameter budget?",
       "dataset": "FineWeb-Edu sample-10BT shard 0 (~700M+ train tokens, GPT-2 BPE)",
-      "budget": "51M params · 20,000 iters (655.4M tokens, single-epoch)",
+      "budget": "51M params \u00b7 20,000 iters (655.4M tokens, single-epoch)",
       "metric": "Validation bpb (lower is better)",
       "bar": "Vanilla GPT-2 baseline: 1.1653 bpb (ppl 41.86)"
     },
@@ -28,7 +28,7 @@
       "page": "tree-shakespeare.html",
       "question": "Fast character-level sanity check matching Karpathy's nanoGPT baseline on 1M characters.",
       "dataset": "TinyShakespeare (1.0M train chars, vocab 65)",
-      "budget": "10.65M params · 5,000 iters",
+      "budget": "10.65M params \u00b7 5,000 iters",
       "metric": "Validation bpb (lower is better)",
       "bar": "nanoGPT char baseline"
     }
@@ -147,78 +147,6 @@
       "optimizer": "NorMuon+AdamW"
     },
     {
-      "id": "wt_sib_relu2",
-      "title": "Activation: ReLU^2 vs xIELU",
-      "date": "2026-12-28",
-      "plane": "wikitext103",
-      "parent": "modern_gpt_superbpe8k_wikitext103",
-      "run_dir": "runs/wt_sib_relu2",
-      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
-      "target_iters": 12250,
-      "target_params_m": 50.54,
-      "idle_run": true,
-      "edge_label": "activation: xIELU -> ReLU^2",
-      "changed": {
-        "activation": "trainable xIELU -> parameter-free ReLU^2"
-      },
-      "question": "Does parameter-free ReLU^2 match or beat trainable xIELU on our 50.5M 8K SuperBPE ModernGPT while running faster per step?",
-      "reasoning": "xIELU adds trainable piecewise quadratic/exponential branches with slightly higher elementwise overhead, whereas modded-nanoGPT achieves strong results with simpler ReLU^2 under Muon. Isolating this single swap tells us whether xIELU genuinely earns its latency cost at 50M scale.",
-      "hypothesis": "ReLU^2 matches or beats xIELU (val bpb <= 0.9703) at lower step latency.",
-      "hypothesis_direction": "lower",
-      "hypothesis_min_change": 0.0,
-      "abstract": "Controlled single-variable sibling branch off 8K SuperBPE (0.9703 bpb). Keeps 12L/9H/576d, 8K SuperBPE, Block AttnRes, Canon-ABCD, G1 Gate, ValueRes, NorMuon, WSD, and 12,250 iters identical while swapping only the MLP activation from xIELU to ReLU^2.",
-      "model_family": "ModernGPT",
-      "optimizer": "NorMuon+AdamW"
-    },
-    {
-      "id": "wt_sib_no_canon",
-      "title": "Ablation: Remove Canon-ABCD",
-      "date": "2026-12-28",
-      "plane": "wikitext103",
-      "parent": "modern_gpt_superbpe8k_wikitext103",
-      "run_dir": "runs/wt_sib_no_canon",
-      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
-      "target_iters": 12250,
-      "target_params_m": 50.32,
-      "idle_run": true,
-      "edge_label": "use_canon: True -> False",
-      "changed": {
-        "local_mix": "Canon-ABCD (4-tap causal depthwise conv) -> disabled"
-      },
-      "question": "How much validation bpb does Canon-ABCD actually contribute on a 12-layer 50.5M ModernGPT, relative to its ~10-15% throughput cost?",
-      "reasoning": "Allen-Zhu (NeurIPS 2025) showed ~30% token savings from Canon-ABCD, but across 12 layers it adds 48 depthwise conv ops. Removing only Canon measures its exact bpb payoff vs speed.",
-      "hypothesis": "Disabling Canon-ABCD worsens validation bpb by at least +0.005 (>= 0.9753).",
-      "hypothesis_direction": "higher",
-      "hypothesis_min_change": 0.005,
-      "abstract": "Negative-control ablation removing only Canon-ABCD local mixing from 8K SuperBPE ModernGPT (0.9703 bpb) to quantify exact quality-vs-latency payoff.",
-      "model_family": "ModernGPT",
-      "optimizer": "NorMuon+AdamW"
-    },
-    {
-      "id": "wt_sib_std_resid",
-      "title": "Ablation: Standard Pre-LN Residual",
-      "date": "2026-12-28",
-      "plane": "wikitext103",
-      "parent": "modern_gpt_superbpe8k_wikitext103",
-      "run_dir": "runs/wt_sib_std_resid",
-      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
-      "target_iters": 12250,
-      "target_params_m": 50.53,
-      "idle_run": true,
-      "edge_label": "residual: AttnRes -> standard",
-      "changed": {
-        "residual_mode": "Block AttnRes (Kimi 2026) -> standard Pre-LN addition"
-      },
-      "question": "How much validation bpb does Kimi's Block AttnRes gain over standard Pre-LN residuals at 12-layer depth?",
-      "reasoning": "Kimi (Mar 2026) found Block AttnRes alleviates Pre-LN depth dilution. Reverting only the residual mixer to standard addition establishes a clean 3-way anchor alongside Block AttnRes and DeepSeek mHC.",
-      "hypothesis": "Reverting to standard Pre-LN worsens validation bpb by at least +0.004 (>= 0.9743).",
-      "hypothesis_direction": "higher",
-      "hypothesis_min_change": 0.004,
-      "abstract": "Single-variable residual ablation replacing Block AttnRes with standard Pre-LN addition on our 12L/576d 8K SuperBPE model.",
-      "model_family": "ModernGPT",
-      "optimizer": "NorMuon+AdamW"
-    },
-    {
       "id": "wt_sib_mhc",
       "title": "Residual: DeepSeek mHC (4-stream)",
       "date": "2026-12-28",
@@ -268,30 +196,6 @@
       "optimizer": "NorMuon+AdamW"
     },
     {
-      "id": "wt_sib_ctx1024",
-      "title": "Context: block_size 512 -> 1024",
-      "date": "2026-12-28",
-      "plane": "wikitext103",
-      "parent": "modern_gpt_superbpe8k_wikitext103",
-      "run_dir": "runs/wt_sib_ctx1024",
-      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
-      "target_iters": 12250,
-      "target_params_m": 50.54,
-      "idle_run": true,
-      "edge_label": "block_size: 512 -> 1024",
-      "changed": {
-        "block_size": "512 -> 1024 tokens (same 32,768 tok/iter via bs=16, grad_accum=2)"
-      },
-      "question": "How much does doubling the context window from 512 (~1.9 KB) to 1024 (~3.8 KB) lower validation bpb for our 8K SuperBPE model at identical token budget?",
-      "reasoning": "Because 8K SuperBPE uses ~20% more tokens per byte than 50K, a 512-token window cuts off long Wikipedia paragraphs. Doubling to 1024 tokens at identical tokens/iter and parameter count removes this context bottleneck.",
-      "hypothesis": "Doubling block_size to 1024 lowers validation bpb by at least 0.010 (<= 0.9603).",
-      "hypothesis_direction": "lower",
-      "hypothesis_min_change": 0.01,
-      "abstract": "Single-variable context scaling experiment keeping 50.54M params, 8K SuperBPE, 32,768 tokens/iter, and 12,250 iterations identical while doubling sequence length from 512 to 1024.",
-      "model_family": "ModernGPT",
-      "optimizer": "NorMuon+AdamW"
-    },
-    {
       "id": "wt_sib_engram",
       "title": "Memory: DeepSeek Engram (iso-FLOP)",
       "date": "2026-12-28",
@@ -314,30 +218,6 @@
       "abstract": "Iso-FLOP conditional memory branch injecting DeepSeek Engram O(1) multi-head hashed bigram/trigram lookup tables into layers 1 and 6 of our 12L/576d 8K SuperBPE model.",
       "model_family": "ModernGPT+Engram",
       "optimizer": "NorMuon+AdamW"
-    },
-    {
-      "id": "wt_sib_adamw",
-      "title": "Optimizer: AdamW vs NorMuon",
-      "date": "2026-12-28",
-      "plane": "wikitext103",
-      "parent": "modern_gpt_superbpe8k_wikitext103",
-      "run_dir": "runs/wt_sib_adamw",
-      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
-      "target_iters": 12250,
-      "target_params_m": 50.54,
-      "idle_run": true,
-      "edge_label": "optimizer: NorMuon -> AdamW",
-      "changed": {
-        "optimizer": "NorMuon + Polar Express + CWD -> fused AdamW (lr=8e-4, wd=0.1)"
-      },
-      "question": "How much of our ModernGPT bpb advantage comes specifically from NorMuon + Polar Express orthogonalization vs the ModernGPT architecture itself?",
-      "reasoning": "Replacing only NorMuon with tuned fused AdamW on the exact same 12L/576d 8K SuperBPE ModernGPT isolates optimizer attribution cleanly.",
-      "hypothesis": "Replacing NorMuon with AdamW worsens validation bpb by at least +0.010 (>= 0.9803).",
-      "hypothesis_direction": "higher",
-      "hypothesis_min_change": 0.01,
-      "abstract": "Single-variable optimizer ablation swapping NorMuon+PolarExpress back to fused CUDA AdamW on our 50.54M 8K SuperBPE ModernGPT.",
-      "model_family": "ModernGPT",
-      "optimizer": "AdamW"
     },
     {
       "id": "gpt_fineweb_edu_baseline",
@@ -420,15 +300,63 @@
       "idle_run": true,
       "edge_label": "+ 16K SuperBPE, 11L/576d",
       "changed": {
-        "tokenizer": "50K GPT-2 BPE (4.623 B/tok) -> 16K FineWeb SuperBPE (4.860 B/tok — higher compression than 50K!)",
+        "tokenizer": "50K GPT-2 BPE (4.623 B/tok) -> 16K FineWeb SuperBPE (4.860 B/tok \u2014 higher compression than 50K!)",
         "architecture": "8L/512d (25.3M body) -> 11L/576d, mlp=1792 (41.2M body, 50.62M total)"
       },
       "question": "On single-epoch FineWeb-Edu, does 16K SuperBPE (11L/576d) beat both 50K ModernGPT and sibling 8K SuperBPE (12L/576d)?",
-      "reasoning": "16K SuperBPE achieves 4.860 bytes/token on FineWeb-Edu — beating GPT-2's 50K vocab (4.623 B/tok) with 3.1x fewer tokens, needing only 19,000 iso-byte steps while freeing 16.3M params into an 11L/576d body.",
+      "reasoning": "16K SuperBPE achieves 4.860 bytes/token on FineWeb-Edu \u2014 beating GPT-2's 50K vocab (4.623 B/tok) with 3.1x fewer tokens, needing only 19,000 iso-byte steps while freeing 16.3M params into an 11L/576d body.",
       "hypothesis": "Validation bpb drops by at least 0.015 against 50K ModernGPT in fewer steps (19,000 vs 20,000) than both 50K and 8K SuperBPE.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.015,
       "abstract": "Parallel single-epoch FineWeb-Edu sibling comparing 16K SuperBPE (11L/576d, 50.62M, 4.860 bytes/token) directly against 8K SuperBPE and 50K GPT-2 BPE at matched ~3.03 GB byte budget.",
+      "model_family": "ModernGPT",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "fw_superbpe16k_engram",
+      "title": "16K SuperBPE + Engram (iso-FLOP)",
+      "date": "2026-12-28",
+      "plane": "fineweb_edu",
+      "parent": "fw_superbpe16k",
+      "run_dir": "runs/fw_superbpe16k_engram",
+      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
+      "target_iters": 19000,
+      "target_params_m": 59.6,
+      "idle_run": true,
+      "edge_label": "+ Engram over superwords",
+      "changed": {
+        "conditional_memory": "None -> DeepSeek Engram O(1) hashed superword bigram/trigram tables (+9.0M sparse params, ~0% extra FLOPs)"
+      },
+      "question": "On single-epoch FineWeb-Edu, does hashing multi-word SuperBPE tokens into Engram tables yield effective 4-6 word O(1) phrase recall?",
+      "reasoning": "Combining cross-whitespace SuperBPE tokens with Engram bigram/trigram hashing creates a genuinely untested phrase-level conditional memory at 50M dense compute.",
+      "hypothesis": "Validation bpb drops by at least 0.010 against 16K SuperBPE at matched FLOPs.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.01,
+      "abstract": "Untested frontier combination pairing 16K SuperBPE superwords with DeepSeek Engram O(1) hashed N-gram memory on single-epoch FineWeb-Edu.",
+      "model_family": "ModernGPT+Engram",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "fw_superbpe16k_mhc",
+      "title": "16K SuperBPE + DeepSeek mHC",
+      "date": "2026-12-28",
+      "plane": "fineweb_edu",
+      "parent": "fw_superbpe16k",
+      "run_dir": "runs/fw_superbpe16k_mhc",
+      "recipe": "experiments/modern_gpt_tokenizer_wikitext103.py",
+      "target_iters": 19000,
+      "target_params_m": 50.92,
+      "idle_run": true,
+      "edge_label": "residual: AttnRes -> mHC (4-stream)",
+      "changed": {
+        "residual_mode": "Block AttnRes -> 4-stream DeepSeek mHC (20-step Sinkhorn-Knopp)"
+      },
+      "question": "Does DeepSeek 4-stream mHC beat Kimi Block AttnRes in single-epoch FineWeb-Edu pretraining?",
+      "reasoning": "Direct head-to-head residual shootout between DeepSeek mHC and Kimi AttnRes on single-epoch educational prose at identical 16K SuperBPE vocab.",
+      "hypothesis": "4-stream mHC lowers FineWeb-Edu validation bpb by at least 0.004 against Block AttnRes.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.004,
+      "abstract": "Single-epoch FineWeb-Edu shootout comparing DeepSeek 4-stream Birkhoff mHC directly against Kimi Block AttnRes on our 11L/576d 16K SuperBPE model.",
       "model_family": "ModernGPT",
       "optimizer": "NorMuon+AdamW"
     }
@@ -563,7 +491,7 @@
       "status": "Implemented",
       "summary": "Trains standard within-word BPE up to 6,144 subwords, then drops whitespace splitting and continues BPE merging to 8,192 so frequent multi-word phrases become single superword tokens (Liu et al., Mar 2025).",
       "plus": [
-        "Higher bytes/token at the exact same 8,192 vocab — packs more context into 512 tokens",
+        "Higher bytes/token at the exact same 8,192 vocab \u2014 packs more context into 512 tokens",
         "Requires fewer optimizer steps and less compute to cover the same byte budget",
         "Unified ordered merge list runs natively in both Rust and explicit Python decoders"
       ],
@@ -658,73 +586,73 @@
     },
     {
       "label": "Baseline 51M GPT (BF16, explicit CE+z-loss)",
-      "value": "49.4k tok/s · 8.05 GB VRAM",
+      "value": "49.4k tok/s \u00b7 8.05 GB VRAM",
       "note": "49.7% of step time (330 ms) and ~6.5 GB VRAM went to lm_head + explicit CE"
     },
     {
       "label": "ModernGPT 51M (FP16-accum, Triton Linear CE, bs=32)",
-      "value": "52.0k tok/s · 5.95 GB VRAM",
+      "value": "52.0k tok/s \u00b7 5.95 GB VRAM",
       "note": "167 W / 170 W TDP, faster than vanilla GPT-2 despite full 2025-2026 stack"
     }
   ],
   "papers": [
     {
       "title": "Gated Attention for Large Language Models (Qwen3 G1)",
-      "meta": "Qiu et al., Qwen Team · NeurIPS 2025 Best Paper · arXiv:2505.06708",
+      "meta": "Qiu et al., Qwen Team \u00b7 NeurIPS 2025 Best Paper \u00b7 arXiv:2505.06708",
       "tag": "Implemented",
       "finding": "Post-SDPA head-specific sigmoid gating collapses attention sinks from 46.7% to 4.8%, cuts PPL by 0.22-0.265, and adds under 2% latency."
     },
     {
       "title": "Attention Residuals (AttnRes / Block AttnRes)",
-      "meta": "Kimi Team / Moonshot AI · Mar 2026 · arXiv:2603.15031",
+      "meta": "Kimi Team / Moonshot AI \u00b7 Mar 2026 \u00b7 arXiv:2603.15031",
       "tag": "Implemented",
       "finding": "Replaces fixed residual summation with learned softmax attention over depth, delivering ~1.25x compute-equivalent validation loss reduction."
     },
     {
       "title": "Physics of Language Models Part 4.1 & 4.2: Canon Layers",
-      "meta": "Zeyuan Allen-Zhu · NeurIPS 2025 · arXiv:2512.17351",
+      "meta": "Zeyuan Allen-Zhu \u00b7 NeurIPS 2025 \u00b7 arXiv:2512.17351",
       "tag": "Implemented",
       "finding": "4-tap causal depthwise convolutions at slots A/B/C/D save ~30% pretraining tokens for under 0.5% extra parameters."
     },
     {
       "title": "The Polar Express: Optimal Matrix Sign Methods for Muon",
-      "meta": "Amsel et al. · 2025/2026 · arXiv:2505.16932",
+      "meta": "Amsel et al. \u00b7 2025/2026 \u00b7 arXiv:2505.16932",
       "tag": "Implemented",
       "finding": "Iteration-specific minimax quintic polynomials tighten 5-step matrix orthogonalization in bf16/fp16 over static Newton-Schulz."
     },
     {
       "title": "Value Residual Learning (ResFormer)",
-      "meta": "Zhou et al. · Oct 2024 · arXiv:2410.17897",
+      "meta": "Zhou et al. \u00b7 Oct 2024 \u00b7 arXiv:2410.17897",
       "tag": "Implemented",
       "finding": "Mixing layer-0 values V_1 into deeper attention layers matches vanilla Transformer loss with 16% fewer parameters and 20% less data."
     },
     {
       "title": "Deriving Activation Functions Using Integration (xIELU)",
-      "meta": "Nov 2024 · arXiv:2411.13010",
+      "meta": "Nov 2024 \u00b7 arXiv:2411.13010",
       "tag": "Implemented",
       "finding": "Trainable piecewise activation beats both SwiGLU and ReLU^2 on FineWeb-Edu while using only 2 MLP linear layers instead of 3."
     },
     {
       "title": "Scaling Laws with Vocabulary: Larger Models Deserve Larger Vocabularies",
-      "meta": "Tao et al. · NeurIPS 2024 · arXiv:2407.13623",
+      "meta": "Tao et al. \u00b7 NeurIPS 2024 \u00b7 arXiv:2407.13623",
       "tag": "Implemented",
       "finding": "Vocabulary size should scale with non-embedding compute; at ~50M scale, 8K-16K outperforms 50K by freeing massive embedding capacity for deeper blocks."
     },
     {
       "title": "SuperBPE: Space Travel for Language Models",
-      "meta": "Liu et al. · Mar 2025 · arXiv:2503.13423",
+      "meta": "Liu et al. \u00b7 Mar 2025 \u00b7 arXiv:2503.13423",
       "tag": "Implemented",
       "finding": "Two-stage curriculum learning merges across whitespace after subword pretraining, cutting token counts up to 33% and improving downstream accuracy at matched compute."
     },
     {
       "title": "mHC: Manifold-Constrained Hyper-Connections",
-      "meta": "DeepSeek-AI · Dec 2025 · arXiv:2512.24880",
+      "meta": "DeepSeek-AI \u00b7 Dec 2025 \u00b7 arXiv:2512.24880",
       "tag": "Phase 2",
       "finding": "Projects n-stream residual mixing onto the Birkhoff polytope via Sinkhorn-Knopp for stable multi-stream depth mixing."
     },
     {
       "title": "Engram: Conditional Memory via Scalable Lookup",
-      "meta": "DeepSeek-AI & Peking Univ · Jan 2026 · arXiv:2601.07372",
+      "meta": "DeepSeek-AI & Peking Univ \u00b7 Jan 2026 \u00b7 arXiv:2601.07372",
       "tag": "Phase 2",
       "finding": "O(1) hashed N-gram memory tables offload local fact recall from FFNs; U-shaped scaling allocates ~20-25% of sparse capacity to memory."
     }
