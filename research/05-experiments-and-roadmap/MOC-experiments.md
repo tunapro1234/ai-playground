@@ -26,8 +26,8 @@ updated: 2026-12-28
    - Hard empirical anti-illusion controls (`TTT-Off`, `RDumb`, Equal-Update Flat Control, Swapped-Document & Binding Margin tests, norm-preserving corruption probes) and preregistered `PASS / PARTIAL / FAIL` thresholds.
 5. **[Jumpstarted Predictive-Plastic Brain Blueprint (`PlasticGPT`)](jumpstarted-plastic-brain-blueprint.md)**
    - Exact modular architecture, piece-by-piece GPU implementation sequence, and live empirical verdict ledger built atop our pretrained 51M WikiText-103 `GPT`.
-6. **[7-Day Autonomous Frontier Research Agenda (RTX 3060 — `aip-main`)](server-week-frontier-agenda.md)**
-   - Complete 4-track, 14-experiment weekly roadmap combining small-network from-scratch pretraining (`Looped`, `Gated DeltaNet`, `LLM-JEPA`, `Cortical TopK`), Attention/Slot episodic memory, **1B–1.5B pretrained LLM scale-up**, and a **Wake-Sleep CLS continual marathon**.
+6. **[Fast-Track Frontier Research Queue (RTX 3060 — `aip-main`)](server-week-frontier-agenda.md)**
+   - Priority-ordered, maximum-velocity frontier queue: zero-pretraining Attention/Slot episodic memory (20–30 min) -> **1B–1.5B pretrained LLM scale-up** (1–2 hrs) -> fast micro-screened from-scratch brain-like models (`Looped`, `DeltaNet`, `LLM-JEPA`, `TopK`) -> **Wake-Sleep CLS & homeostasis stress test**.
 
 ---
 
