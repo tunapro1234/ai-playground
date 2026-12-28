@@ -16,6 +16,10 @@ from ai_playground.lib.plasticity.metrics import (
     participation_ratio,
     pure_ce_and_z,
 )
+from ai_playground.lib.plasticity.fast_memory import (
+    FastMemoryConfig,
+    SalienceGatedFastMemory,
+)
 from ai_playground.lib.plasticity.recurrent_core import (
     EqualUpdateFlatAdapter,
     RecurrentMiddleCore,
@@ -274,6 +278,87 @@ class TestPiece2RecurrentCore(unittest.TestCase):
             lg, _ = gpt(idx)
             lp, _ = plastic(idx, num_steps=1)
         self.assertLess(float((lg - lp).abs().max().item()), 1e-6)
+
+
+class TestPiece3FastMemory(unittest.TestCase):
+    def test_step0_identity_and_sparse_keys(self) -> None:
+        gpt = _tiny_gpt(seed=31)
+        gpt.eval()
+        fm = SalienceGatedFastMemory(
+            n_embd=64,
+            d_ff=256,
+            config=FastMemoryConfig(target_layers=(3, 4), top_k=16, null_rank=8),
+        )
+        plastic = PlasticGPT(gpt, PlasticGPTConfig(gpt=gpt.config), fast_memory=fm)
+        plastic.eval()
+
+        st0 = fm.init_state("cpu")
+        idx = torch.randint(0, 128, (2, 16))
+        with torch.no_grad():
+            lg, _ = gpt(idx, full_logits=True) if False else gpt(idx)
+            lp, _ = plastic(idx, mem_state=st0)
+        self.assertLess(float((lg - lp).abs().max().item()), 1e-6)
+
+        # Sparse SDR keys have <= top_k non-zeros and unit L2 norm
+        h_act = torch.randn(2, 16, 256)
+        k_hat = fm.sparsify_keys(3, h_act)
+        nnz_max = int((k_hat > 0).sum(dim=-1).max().item())
+        self.assertLessEqual(nnz_max, 16)
+        norms = torch.linalg.norm(k_hat, dim=-1)
+        self.assertTrue(torch.allclose(norms[norms > 0], torch.ones_like(norms[norms > 0]), atol=1e-4))
+
+    def test_zero_gate_preserves_memory_and_update_reduces_loss(self) -> None:
+        gpt = _tiny_gpt(seed=37)
+        gpt.eval()
+        fm = SalienceGatedFastMemory(
+            n_embd=64,
+            d_ff=256,
+            config=FastMemoryConfig(target_layers=(3, 4), top_k=32, eta=1.5, inner_steps=2, c_min=4.0),
+        )
+        plastic = PlasticGPT(gpt, PlasticGPTConfig(gpt=gpt.config), fast_memory=fm)
+        plastic.eval()
+
+        chunk = torch.randint(0, 128, (25,))
+        st0 = fm.init_state("cpu")
+        with torch.no_grad():
+            logits_pre, _ = plastic(chunk[:-1].unsqueeze(0), mem_state=st0, full_logits=True)
+            ce_pre = float(pure_ce_and_z(logits_pre, chunk[1:].unsqueeze(0))[0].mean().item())
+
+        # Positive gate update strictly reduces loss on the chunk
+        st1, diag1 = fm.update_state_from_chunk(plastic, chunk, st0, torch.ones(24))
+        with torch.no_grad():
+            logits_post, _ = plastic(chunk[:-1].unsqueeze(0), mem_state=st1, full_logits=True)
+            ce_post = float(pure_ce_and_z(logits_post, chunk[1:].unsqueeze(0))[0].mean().item())
+        self.assertLess(ce_post, ce_pre)
+        self.assertGreater(diag1["frob_norm"], 0.0)
+        self.assertLessEqual(diag1["frob_norm"], fm.config.frob_cap + 1e-4)
+        self.assertGreaterEqual(diag1["erank"], 1.0)
+
+        # Zero-gate (Noisy-TV!) update must preserve M_k bit-for-bit (zero silent erasure!)
+        noise_chunk = torch.randint(0, 128, (25,))
+        st2, _ = fm.update_state_from_chunk(plastic, noise_chunk, st1, torch.zeros(24))
+        for k in (3, 4):
+            self.assertTrue(torch.equal(st1.M[k], st2.M[k]))
+
+    def test_alphaedit_null_space_orthogonality(self) -> None:
+        gpt = _tiny_gpt(seed=41)
+        gpt.eval()
+        fm = SalienceGatedFastMemory(
+            n_embd=64,
+            d_ff=256,
+            config=FastMemoryConfig(target_layers=(3, 4), top_k=32, alpha_null=1.0, null_rank=16),
+        )
+        plastic = PlasticGPT(gpt, PlasticGPTConfig(gpt=gpt.config), fast_memory=fm)
+        chunks = [torch.randint(0, 128, (25,)) for _ in range(4)]
+        stats = fm.fit_clean_subspace(plastic, chunks, torch.device("cpu"))
+        self.assertTrue(bool(fm.subspace_fitted.item()))
+        self.assertIn("layer_3_top16_var_explained", stats)
+
+        k_hat = fm.sparsify_keys(3, torch.randn(4, 256))
+        k_proj = fm.project_write_keys(3, k_hat)
+        u = getattr(fm, "null_basis_3")
+        residual_proj = float((k_proj @ u).abs().max().item())
+        self.assertLess(residual_proj, 1e-5)
 
 
 if __name__ == "__main__":

@@ -9,6 +9,12 @@ from .metrics import (
     pure_ce_and_z,
     safe_ratio,
 )
+from .fast_memory import (
+    FastMemoryConfig,
+    FastMemoryState,
+    FastMemorySuiteDAdapter,
+    SalienceGatedFastMemory,
+)
 from .recurrent_core import (
     EqualUpdateFlatAdapter,
     RecurrentMiddleCore,
@@ -30,4 +36,8 @@ __all__ = [
     "EqualUpdateFlatAdapter",
     "RecurrentMiddleCore",
     "participation_ratio_guard_loss",
+    "FastMemoryConfig",
+    "FastMemoryState",
+    "FastMemorySuiteDAdapter",
+    "SalienceGatedFastMemory",
 ]

@@ -156,7 +156,7 @@ def train_sibling(
                     rec_loss = torch.tensor(0.0, device=device, dtype=torch.float32)
                     for idx_s, h_r in enumerate(out.recurrence_states[1:], start=2):
                         logits_r, _ = model.forward_coda(h_r, targets=None, full_logits=True)
-                        ce_r = F.cross_entropy(logits_r.float().view(-1, logits_r.size(-1)), y.view(-1))
+                        ce_r = F.cross_entropy(logits_r.float().reshape(-1, logits_r.size(-1)), y.reshape(-1))
                         rec_loss = rec_loss + (float(idx_s) / float(weights_sum)) * ce_r
                     pr_loss = participation_ratio_guard_loss(out.recurrence_states, min_ratio=0.95, weight=rank_weight)
                     total_loss = (rec_loss + pr_loss) / float(grad_accum)
@@ -170,7 +170,7 @@ def train_sibling(
                         return_diagnostics=True,
                         full_logits=True,
                     )
-                    ce_1 = F.cross_entropy(out.logits.float().view(-1, out.logits.size(-1)), y.view(-1))
+                    ce_1 = F.cross_entropy(out.logits.float().reshape(-1, out.logits.size(-1)), y.reshape(-1))
                     total_loss = ce_1 / float(grad_accum)
                     step_ce += float(ce_1.item()) / float(grad_accum)
 
