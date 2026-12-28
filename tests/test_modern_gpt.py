@@ -10,7 +10,9 @@ from ai_playground.data import MemmapLoader
 from ai_playground.lib.attention import ModernCausalSelfAttention
 from ai_playground.lib.canon import CanonLayer
 from ai_playground.lib.embeddings import RotaryEmbedding
+from ai_playground.lib.engram import EngramMemoryLayer
 from ai_playground.lib.losses import CrossEntropyLoss, FusedLinearCrossEntropyLoss
+from ai_playground.lib.mhc import MHCSublayerMixer, sinkhorn_knopp
 from ai_playground.lib.mlp import ModernMLP, XIELU, relu_squared
 from ai_playground.lib.norms import RMSNorm
 from ai_playground.lib.optimizers import NorMuonAdamWBuilder, orthogonalize_matrix
@@ -254,6 +256,90 @@ class ModernGPTTest(unittest.TestCase):
             self.assertTrue((out_dir / "ckpt_000003.pt").exists())
             out = model.generate(x[:, :4], max_new_tokens=5, top_k=8)
             self.assertEqual(out.shape, (2, 9))
+
+    def test_mhc_sinkhorn_doubly_stochastic_and_modern_gpt(self) -> None:
+        torch.manual_seed(11)
+        log_alpha = torch.randn(2, 8, 4, 4) * 2.0
+        m20 = sinkhorn_knopp(log_alpha, num_iters=20)
+        self.assertTrue((m20 > 0).all())
+        self.assertTrue(torch.allclose(m20.sum(dim=-1), torch.ones(2, 8, 4), atol=1e-2))
+        self.assertTrue(torch.allclose(m20.sum(dim=-2), torch.ones(2, 8, 4), atol=1e-5))
+        self.assertLessEqual(torch.linalg.svdvals(m20).max().item(), 1.001)
+        m40 = sinkhorn_knopp(log_alpha, num_iters=40)
+        self.assertTrue(torch.allclose(m40.sum(dim=-1), torch.ones(2, 8, 4), atol=1e-3))
+        self.assertLessEqual(torch.linalg.svdvals(m40).max().item(), 1.0001)
+
+        cfg = ModernGPTConfig(
+            vocab_size=64,
+            block_size=16,
+            n_layer=4,
+            n_head=2,
+            n_embd=32,
+            mlp_hidden=96,
+            residual_mode="mhc",
+            mhc_streams=4,
+            mhc_sinkhorn_iters=12,
+        )
+        model = ModernGPT(cfg, verbose=False)
+        opt = NorMuonAdamWBuilder(verbose=False).build(model, "cpu")
+        muon_ids = {id(p) for p in opt.param_groups[0]["params"]}
+        for name, p in model.named_parameters():
+            if "mhc_" in name:
+                self.assertNotIn(id(p), muon_ids, f"{name} must not be in Muon group")
+
+        x = torch.randint(0, 64, (2, 16))
+        y = torch.randint(0, 64, (2, 16))
+        logits, loss = model(x, y)
+        self.assertEqual(logits.shape, (2, 16, 64))
+        self.assertTrue(torch.isfinite(loss))
+        loss.backward()
+        self.assertTrue(torch.isfinite(model.mhc_attn_mixers[0].b_res.grad).all())
+        gen = model.generate(x[:, :4], max_new_tokens=4, top_k=8)
+        self.assertEqual(gen.shape, (2, 8))
+
+    def test_engram_causality_and_modern_gpt(self) -> None:
+        torch.manual_seed(12)
+        eng = EngramMemoryLayer(n_embd=32, num_slots=256, engram_dim=64, num_heads=4)
+        h = torch.randn(2, 16, 32)
+        idx_a = torch.randint(0, 64, (2, 16))
+        idx_b = idx_a.clone()
+        idx_b[:, 8:] = (idx_b[:, 8:] + 7) % 64
+
+        # Zero-init v_proj => exact zero delta at step 0
+        self.assertTrue(torch.allclose(eng(h, idx_a), torch.zeros_like(h)))
+        with torch.no_grad():
+            eng.v_proj.weight.normal_(0.0, 0.05)
+
+        out_a = eng(h, idx_a)
+        out_b = eng(h, idx_b)
+        # Strict causality: changing tokens at t >= 8 must not affect t < 8
+        self.assertTrue(torch.allclose(out_a[:, :8, :], out_b[:, :8, :], atol=1e-6))
+
+        cfg = ModernGPTConfig(
+            vocab_size=64,
+            block_size=16,
+            n_layer=4,
+            n_head=2,
+            n_embd=32,
+            mlp_hidden=96,
+            use_engram=True,
+            engram_slots=256,
+            engram_dim=64,
+        )
+        model = ModernGPT(cfg, verbose=False)
+        opt = NorMuonAdamWBuilder(verbose=False).build(model, "cpu")
+        muon_ids = {id(p) for p in opt.param_groups[0]["params"]}
+        for name, p in model.named_parameters():
+            if "engram" in name:
+                self.assertNotIn(id(p), muon_ids, f"{name} must not be in Muon group")
+
+        y = torch.randint(0, 64, (2, 16))
+        logits, loss = model(idx_a, y)
+        self.assertEqual(logits.shape, (2, 16, 64))
+        self.assertTrue(torch.isfinite(loss))
+        loss.backward()
+        gen = model.generate(idx_a[:, :4], max_new_tokens=4, top_k=8)
+        self.assertEqual(gen.shape, (2, 8))
 
 
 if __name__ == "__main__":

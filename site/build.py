@@ -239,8 +239,13 @@ def load_experiments(reg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[st
             e["verdict"] = "queued"
         elif not e["finished"]:
             e["verdict"] = "running"
-        elif delta_bpb is not None and delta_bpb <= -0.005:
-            e["verdict"] = "held"
+        elif delta_bpb is not None:
+            direction = e.get("hypothesis_direction", "lower")
+            min_change = float(e.get("hypothesis_min_change", 0.005))
+            if direction == "higher":
+                e["verdict"] = "held" if delta_bpb >= min_change else "failed"
+            else:
+                e["verdict"] = "held" if delta_bpb <= -min_change else "failed"
         else:
             e["verdict"] = "failed"
 
@@ -655,10 +660,11 @@ def build_experiment_header(e: dict[str, Any], by_id: dict[str, dict[str, Any]],
         for href, label, key in tab_defs
     )
 
+    idle_tag = " · idle run" if e.get("idle_run") else ""
     return (
         f'<section class="head">'
         f'<h1>{esc(e["title"])}</h1>'
-        f'<p class="lede">{parent_link} · {esc(e["date"])}</p>'
+        f'<p class="lede">{parent_link} · {esc(e["date"])}{idle_tag}</p>'
         f"{changed_html}"
         f'<div class="hyp">{badge(e["verdict"], extra)}<span>{esc(e["hypothesis"])}</span></div>'
         f'<dl class="facts">{facts_html}</dl>'
@@ -767,9 +773,16 @@ def build_experiment_pages(
             f'<td class="{db_cls}">{db}</td><td>{t1}</td><td>{lr_s}</td></tr>'
         )
 
+    plan_html = ""
+    if e.get("question") or e.get("reasoning"):
+        q_part = f"<p><b>Question:</b> {esc(e['question'])}</p>" if e.get("question") else ""
+        r_part = f"<p><b>Reasoning:</b> {esc(e['reasoning'])}</p>" if e.get("reasoning") else ""
+        plan_html = f'<section class="panel"><h2>Preregistered Plan</h2>{q_part}{r_part}</section>'
+
     overview_body = (
         build_experiment_header(e, by_id, "overview")
         + f'<section class="panel"><div class="kpis">{kpi_html}</div></section>'
+        + plan_html
         + f'<section class="panel"><h2>Abstract</h2><p>{esc(e["abstract"])}</p></section>'
         + f'<section class="panel"><h2>Validation bits-per-byte vs tokens seen</h2>'
         + '<p class="note">Lower is better. Dashed grey line is the parent baseline on identical data.</p>'

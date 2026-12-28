@@ -260,7 +260,7 @@ class NorMuonAdamWBuilder:
         adam_decay_params: list[nn.Parameter] = []
         adam_nodecay_params: list[nn.Parameter] = []
 
-        non_muon_keywords = ("embedding", "lm_head", "wte", "wpe", "canon")
+        non_muon_keywords = ("embedding", "lm_head", "wte", "wpe", "canon", "mhc", "engram")
         for name, p in model.named_parameters():
             if not p.requires_grad:
                 continue

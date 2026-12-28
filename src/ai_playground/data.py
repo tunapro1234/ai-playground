@@ -256,6 +256,12 @@ CUSTOM_TOKENIZER_SPECS: dict[str, dict] = {
         "vocab_size": 8192,
         "stage1_vocab_size": 6144,
     },
+    "superbpe16k": {
+        "tok_name": "superbpe_16k_fineweb",
+        "mode": "superbpe",
+        "vocab_size": 16384,
+        "stage1_vocab_size": 12288,
+    },
 }
 
 
@@ -512,9 +518,11 @@ def main() -> None:
             "wikitext103",
             "wikitext103_bpe8k",
             "wikitext103_superbpe8k",
+            "wikitext103_superbpe16k",
             "fineweb_edu",
             "fineweb_edu_bpe8k",
             "fineweb_edu_superbpe8k",
+            "fineweb_edu_superbpe16k",
         ],
     )
     parser.add_argument("--data-root", default="data")

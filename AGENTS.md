@@ -37,3 +37,9 @@
 - **Preregistered hypothesis before launch:** Before starting an experiment, state the `parent`, the exact `changed` variable, the research `question` + reasoning, and a **falsifiable `hypothesis`** with a numeric threshold (e.g., `val_bpb` drops by at least `0.003` against parent). Failed hypotheses are valuable data and stay recorded in the tree.
 - **Branching trees over flat chains:** Actively run **parallel sibling experiments** off the same parent to compare competing mechanisms side-by-side (mirroring `sim.tunapro.xyz`) rather than only chaining runs in a single straight line.
 - Keep every run's parent, changed variable, hypothesis, and verdict synced in `site/registry.json` so `play.tunapro.xyz` reflects the live research tree.
+
+## 8. Idle-Run Policy (Zero-Idle Autonomous Research)
+- **Keep the GPU busy:** Never leave the RTX 3060 sitting idle between user requests. When no user-directed run is active, continuously run queued scientific **idle runs** inside `loss-term` following Section 7 (single-variable changes, preregistered hypotheses, branching siblings, synced to `play.tunapro.xyz`).
+- **Automated monitoring:** Keep a recurring cron schedule active while idle runs are queued so run health (OOM/NaN/stalls), disk budget, completed verdicts, and queue replenishment are checked automatically without user prompting.
+- **Preemptible on demand:** If the user asks for a specific new run or priority task, cleanly stop/checkpoint the active idle run on request and switch immediately.
+- **Disk hygiene:** Keep `/mnt/depo1/ai-playground/` tidy (prune redundant intermediate `ckpt_XXXXXX.pt` snapshots once a run finishes while always keeping best `ckpt.pt`, `metrics.jsonl`, `summary.json`, and `sample.txt`).

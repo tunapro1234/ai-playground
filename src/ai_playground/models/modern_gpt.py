@@ -23,7 +23,9 @@ import torch.nn.functional as F
 from ai_playground.lib.attention import ModernCausalSelfAttention
 from ai_playground.lib.canon import CanonLayer
 from ai_playground.lib.embeddings import RotaryEmbedding, TokenEmbedding
+from ai_playground.lib.engram import EngramMemoryLayer
 from ai_playground.lib.losses import CrossEntropyLoss, FusedLinearCrossEntropyLoss
+from ai_playground.lib.mhc import MHCSublayerMixer
 from ai_playground.lib.mlp import ModernMLP
 from ai_playground.lib.norms import RMSNorm
 
@@ -47,7 +49,12 @@ class ModernGPTConfig:
     use_canon: bool = True
     use_value_residual: bool = True
     activation: str = "xielu"  # "xielu" | "relu2"
-    residual_mode: str = "attn_res"  # "attn_res" | "unet_x0" | "standard"
+    residual_mode: str = "attn_res"  # "attn_res" | "mhc" | "unet_x0" | "standard"
+    mhc_streams: int = 4
+    mhc_sinkhorn_iters: int = 20
+    use_engram: bool = False
+    engram_slots: int = 16384
+    engram_dim: int = 256
     z_loss_weight: float = 1e-4
     use_fused_linear_ce: bool = True
     ce_chunk_size: int = 1024
@@ -160,12 +167,50 @@ class ModernGPT(nn.Module):
             self.attn_res_mixers = nn.ModuleList(
                 [AttnResMixer(config.n_embd) for _ in range(config.n_layer + 1)]
             )
+        elif config.residual_mode == "mhc":
+            # Manifold-Constrained Hyper-Connections (DeepSeek Dec 2025): 1 mixer per sublayer
+            self.mhc_attn_mixers = nn.ModuleList(
+                [
+                    MHCSublayerMixer(
+                        config.n_embd,
+                        n_streams=config.mhc_streams,
+                        sinkhorn_iters=config.mhc_sinkhorn_iters,
+                    )
+                    for _ in range(config.n_layer)
+                ]
+            )
+            self.mhc_mlp_mixers = nn.ModuleList(
+                [
+                    MHCSublayerMixer(
+                        config.n_embd,
+                        n_streams=config.mhc_streams,
+                        sinkhorn_iters=config.mhc_sinkhorn_iters,
+                    )
+                    for _ in range(config.n_layer)
+                ]
+            )
         elif config.residual_mode == "unet_x0":
             self.x0_lambdas = nn.Parameter(torch.full((config.n_layer,), 0.1))
             self.resid_lambdas = nn.Parameter(torch.ones(config.n_layer))
             self.skip_lambdas = nn.Parameter(torch.zeros(config.n_layer // 2))
         elif config.residual_mode != "standard":
             raise ValueError(f"Unsupported residual_mode: {config.residual_mode}")
+
+        # Optional DeepSeek Engram O(1) hashed N-gram conditional memory at early & mid depth
+        if config.use_engram:
+            engram_indices = sorted({1, config.n_layer // 2}) if config.n_layer >= 4 else [0]
+            self.engram_layers = nn.ModuleDict(
+                {
+                    str(i): EngramMemoryLayer(
+                        n_embd=config.n_embd,
+                        num_slots=config.engram_slots,
+                        engram_dim=config.engram_dim,
+                    )
+                    for i in engram_indices
+                }
+            )
+        else:
+            self.engram_layers = None
 
         self.ln_f = RMSNorm(config.n_embd, use_fused=False)
         self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
@@ -193,6 +238,10 @@ class ModernGPT(nn.Module):
                 nn.init.constant_(p, 1.0)
             elif "canon_" in pn and pn.endswith("weight"):
                 nn.init.uniform_(p, -0.02, 0.02)
+            elif "mhc_" in pn and pn.endswith("proj.weight"):
+                nn.init.zeros_(p)
+            elif "engram_layers" in pn and pn.endswith("v_proj.weight"):
+                nn.init.zeros_(p)
 
         if verbose:
             print(f"number of parameters: {self.get_num_params() / 1e6:.2f}M")
@@ -223,17 +272,40 @@ class ModernGPT(nn.Module):
             keys: list[torch.Tensor] = [self.attn_res_key_norm(x0)]
             for i, block in enumerate(self.blocks):
                 h = self.attn_res_mixers[i](states, keys)
+                engram_delta = None
+                if self.engram_layers is not None and str(i) in self.engram_layers:
+                    engram_delta = self.engram_layers[str(i)](h, idx)
+                    h = h + engram_delta
                 attn_out, v_raw = block.attn_sublayer(h, cos, sin, v1=v1)
                 if i == 0:
                     v1 = v_raw
                 h_mid = h + attn_out
                 mlp_out = block.mlp_sublayer(h_mid)
                 block_delta = attn_out + mlp_out
+                if engram_delta is not None:
+                    block_delta = block_delta + engram_delta
                 states.append(block_delta)
                 keys.append(self.attn_res_key_norm(block_delta))
 
             x = self.attn_res_mixers[self.config.n_layer](states, keys)
             return self.ln_f(x)
+
+        if mode == "mhc":
+            # Multi-stream mHC: replicate x0 across n_streams lanes and mix on Birkhoff polytope
+            streams = x0.unsqueeze(2).expand(-1, -1, self.config.mhc_streams, -1).contiguous()
+            for i, block in enumerate(self.blocks):
+                h_in, h_post_a, h_res_a = self.mhc_attn_mixers[i].read_input(streams)
+                if self.engram_layers is not None and str(i) in self.engram_layers:
+                    h_in = h_in + self.engram_layers[str(i)](h_in, idx)
+                attn_out, v_raw = block.attn_sublayer(h_in, cos, sin, v1=v1)
+                if i == 0:
+                    v1 = v_raw
+                streams = self.mhc_attn_mixers[i].merge_output(streams, attn_out, h_post_a, h_res_a)
+
+                h_mid, h_post_m, h_res_m = self.mhc_mlp_mixers[i].read_input(streams)
+                mlp_out = block.mlp_sublayer(h_mid)
+                streams = self.mhc_mlp_mixers[i].merge_output(streams, mlp_out, h_post_m, h_res_m)
+            return self.ln_f(streams.mean(dim=2))
 
         x = x0
         skips: list[torch.Tensor] = []
@@ -244,6 +316,8 @@ class ModernGPT(nn.Module):
                 if i >= self.config.n_layer - half and skips:
                     skip_idx = self.config.n_layer - 1 - i
                     x = x + self.skip_lambdas[skip_idx].to(x.dtype) * skips.pop()
+            if self.engram_layers is not None and str(i) in self.engram_layers:
+                x = x + self.engram_layers[str(i)](x, idx)
             attn_out, v_raw = block.attn_sublayer(x, cos, sin, v1=v1)
             if i == 0:
                 v1 = v_raw
