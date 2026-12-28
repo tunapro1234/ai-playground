@@ -38,6 +38,7 @@ class ModernCausalSelfAttention(nn.Module):
         use_canon_b: bool = True,
         use_value_residual: bool = True,
         is_first_layer: bool = False,
+        sliding_window: int | None = None,
     ) -> None:
         super().__init__()
         assert n_embd % n_head == 0, "n_embd must be divisible by n_head"
@@ -49,6 +50,7 @@ class ModernCausalSelfAttention(nn.Module):
         self.use_qk_norm = use_qk_norm
         self.use_gate = use_gate
         self.use_value_residual = use_value_residual and not is_first_layer
+        self.sliding_window = sliding_window
 
         self.c_attn = nn.Linear(n_embd, 3 * n_embd, bias=bias)
         self.canon_b = CanonLayer(3 * n_embd) if use_canon_b else None
@@ -105,7 +107,27 @@ class ModernCausalSelfAttention(nn.Module):
             lam = torch.sigmoid(self.v_res_logit).to(v.dtype)
             v = (1.0 - lam) * v + lam * v1
 
-        if self.use_flash:
+        if self.sliding_window is not None:
+            # Explicit causal sliding-window mask: allow j in [i - W + 1, i]
+            idx = torch.arange(t, device=x.device)
+            diff = idx.unsqueeze(1) - idx.unsqueeze(0)
+            sw_mask = (diff >= 0) & (diff < self.sliding_window)
+            if self.use_flash:
+                y = F.scaled_dot_product_attention(
+                    q,
+                    k,
+                    v,
+                    attn_mask=sw_mask,
+                    dropout_p=self.dropout if self.training else 0.0,
+                    is_causal=False,
+                )
+            else:
+                att = (q @ k.transpose(-2, -1)) * (1.0 / math.sqrt(self.head_dim))
+                att = att.masked_fill(~sw_mask.view(1, 1, t, t), float("-inf"))
+                att = F.softmax(att, dim=-1)
+                att = self.attn_dropout(att)
+                y = att @ v
+        elif self.use_flash:
             y = F.scaled_dot_product_attention(
                 q,
                 k,

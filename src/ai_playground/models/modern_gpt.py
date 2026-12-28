@@ -20,7 +20,7 @@ import torch
 import torch.nn as nn
 import torch.nn.functional as F
 
-from ai_playground.lib.attention import ModernCausalSelfAttention
+from ai_playground.lib.attention import GatedDeltaNetAttention, ModernCausalSelfAttention
 from ai_playground.lib.canon import CanonLayer
 from ai_playground.lib.embeddings import RotaryEmbedding, TokenEmbedding
 from ai_playground.lib.engram import EngramMemoryLayer
@@ -48,7 +48,19 @@ class ModernGPTConfig:
     use_gate: bool = True
     use_canon: bool = True
     use_value_residual: bool = True
-    activation: str = "xielu"  # "xielu" | "relu2"
+    activation: str = "xielu"  # "xielu" | "relu2" | "topk"
+    topk_frac: float = 0.06  # active neuron fraction when activation == "topk"
+    hybrid_deltanet: bool = False  # P3.2: 50/50 Gated DeltaNet (even) + Sliding-Window Attn (odd)
+    swa_window: int = 128  # sliding window size for odd layers when hybrid_deltanet=True
+    deltanet_chunk_size: int = 32
+    loop_middle: bool = False  # P3.1: from-scratch looped middle blocks (prelude + R*middle + coda)
+    loop_prelude: int = 2
+    loop_coda: int = 2
+    loop_eval_steps: int = 2
+    loop_train_max_steps: int = 3
+    jepa_weight: float = 0.0  # P3.3: auxiliary latent future-state prediction loss weight
+    jepa_horizon: int = 4
+    sigreg_weight: float = 0.0  # P3.3: isotropic covariance regularization weight
     residual_mode: str = "attn_res"  # "attn_res" | "mhc" | "unet_x0" | "standard"
     mhc_streams: int = 4
     mhc_sinkhorn_iters: int = 20
@@ -99,25 +111,39 @@ class ModernGPTBlock(nn.Module):
         super().__init__()
         self.ln_1 = RMSNorm(config.n_embd, use_fused=False)
         self.canon_a = CanonLayer(config.n_embd) if config.use_canon else None
-        self.attn = ModernCausalSelfAttention(
-            n_embd=config.n_embd,
-            n_head=config.n_head,
-            block_size=config.block_size,
-            dropout=config.dropout,
-            bias=config.bias,
-            use_flash=config.use_flash,
-            use_qk_norm=config.use_qk_norm,
-            use_gate=config.use_gate,
-            use_canon_b=config.use_canon,
-            use_value_residual=config.use_value_residual,
-            is_first_layer=(layer_idx == 0),
-        )
+        self.is_deltanet = bool(config.hybrid_deltanet and (layer_idx % 2 == 0))
+        if self.is_deltanet:
+            self.attn: nn.Module = GatedDeltaNetAttention(
+                n_embd=config.n_embd,
+                n_head=config.n_head,
+                dropout=config.dropout,
+                bias=config.bias,
+                use_canon_b=config.use_canon,
+                chunk_size=config.deltanet_chunk_size,
+                use_chunkwise=True,
+            )
+        else:
+            self.attn = ModernCausalSelfAttention(
+                n_embd=config.n_embd,
+                n_head=config.n_head,
+                block_size=config.block_size,
+                dropout=config.dropout,
+                bias=config.bias,
+                use_flash=config.use_flash,
+                use_qk_norm=config.use_qk_norm,
+                use_gate=config.use_gate,
+                use_canon_b=config.use_canon,
+                use_value_residual=(config.use_value_residual and not config.hybrid_deltanet),
+                is_first_layer=(layer_idx == 0),
+                sliding_window=(config.swa_window if config.hybrid_deltanet else None),
+            )
         self.ln_2 = RMSNorm(config.n_embd, use_fused=False)
         self.canon_c = CanonLayer(config.n_embd) if config.use_canon else None
         self.mlp = ModernMLP(
             n_embd=config.n_embd,
             hidden_dim=config.mlp_hidden,
             activation=config.activation,
+            topk_frac=config.topk_frac,
             use_canon_d=config.use_canon,
             dropout=config.dropout,
             bias=config.bias,
@@ -213,6 +239,26 @@ class ModernGPT(nn.Module):
             self.engram_layers = None
 
         self.ln_f = RMSNorm(config.n_embd, use_fused=False)
+        # Optional P3.1 from-scratch looped middle canvas reinjection parameters
+        if config.loop_middle:
+            self.loop_step_embed = nn.Embedding(8, config.n_embd)
+            self.loop_in_norm = RMSNorm(config.n_embd, use_fused=False)
+            self.loop_state_norm = RMSNorm(config.n_embd, use_fused=False)
+            self.loop_gate = nn.Linear(2 * config.n_embd, config.n_embd, bias=True)
+        else:
+            self.loop_step_embed = None
+            self.loop_gate = None
+
+        # Optional P3.3 LLM-JEPA latent predictor (predicts h_{t+horizon} from h_t)
+        if config.jepa_weight > 0.0:
+            self.jepa_pred = nn.Sequential(
+                nn.Linear(config.n_embd, config.n_embd, bias=False),
+                nn.GELU(),
+                nn.Linear(config.n_embd, config.n_embd, bias=False),
+            )
+        else:
+            self.jepa_pred = None
+
         self.lm_head = nn.Linear(config.n_embd, config.vocab_size, bias=False)
         self.loss_fn = CrossEntropyLoss(
             ignore_index=-1,
@@ -260,11 +306,71 @@ class ModernGPT(nn.Module):
             n_params -= self.embedding.non_tied_param_count()
         return n_params
 
-    def forward_hidden(self, idx: torch.Tensor) -> torch.Tensor:
+    def _run_block_seq(
+        self,
+        x: torch.Tensor,
+        block_indices: range,
+        cos: torch.Tensor,
+        sin: torch.Tensor,
+        idx: torch.Tensor,
+        v1: torch.Tensor | None,
+    ) -> tuple[torch.Tensor, torch.Tensor | None]:
+        for i in block_indices:
+            block = self.blocks[i]
+            if self.engram_layers is not None and str(i) in self.engram_layers:
+                x = x + self.engram_layers[str(i)](x, idx)
+            attn_out, v_raw = block.attn_sublayer(x, cos, sin, v1=v1)
+            if i == 0 and not block.is_deltanet:
+                v1 = v_raw
+            x = x + attn_out
+            x = x + block.mlp_sublayer(x)
+        return x, v1
+
+    def forward_hidden(
+        self,
+        idx: torch.Tensor,
+        *,
+        num_loop_steps: int | None = None,
+        swap_loop_batch: bool = False,
+    ) -> torch.Tensor:
         x0 = self.embedding(idx)
+        # Dynamically extend RoPE cache if evaluating beyond training block_size (e.g. T=2048/4096)
+        if idx.size(1) > self.rope.cos_cached.size(2):
+            self.rope = RotaryEmbedding(
+                head_dim=self.config.n_embd // self.config.n_head,
+                max_seq_len=idx.size(1),
+                base=self.config.rope_base,
+            ).to(x0.device)
         cos, sin = self.rope(idx.size(1), x0.dtype)
         v1: torch.Tensor | None = None
         mode = self.config.residual_mode
+
+        if self.config.loop_middle:
+            # P3.1 From-Scratch Looped ModernGPT: prelude -> R * middle -> coda
+            pre = self.config.loop_prelude
+            mid_end = self.config.n_layer - self.config.loop_coda
+            h_pre, v1 = self._run_block_seq(x0, range(0, pre), cos, sin, idx, v1)
+            if num_loop_steps is not None:
+                r_steps = num_loop_steps
+            elif self.training:
+                r_steps = int(torch.randint(1, self.config.loop_train_max_steps + 1, (1,)).item())
+            else:
+                r_steps = self.config.loop_eval_steps
+
+            h_state = h_pre
+            for step_i in range(r_steps):
+                if step_i == 0:
+                    h_in = h_pre
+                else:
+                    s_in = torch.roll(h_state, shifts=1, dims=0) if (swap_loop_batch and h_state.size(0) > 1) else h_state
+                    se = self.loop_step_embed.weight[min(step_i, 7)].to(h_pre.dtype)
+                    gate = torch.sigmoid(
+                        self.loop_gate(torch.cat([self.loop_in_norm(h_pre), self.loop_state_norm(s_in)], dim=-1))
+                    )
+                    h_in = h_pre + gate * (s_in - h_pre) + 0.1 * se
+                h_state, _ = self._run_block_seq(h_in, range(pre, mid_end), cos, sin, idx, v1)
+            h_out, _ = self._run_block_seq(h_state, range(mid_end, self.config.n_layer), cos, sin, idx, v1)
+            return self.ln_f(h_out)
 
         if mode == "attn_res":
             # Block AttnRes: cache each block's delta and its normalized key once
@@ -327,13 +433,39 @@ class ModernGPT(nn.Module):
                 skips.append(x)
         return self.ln_f(x)
 
+    def _aux_jepa_sigreg_loss(self, x: torch.Tensor) -> torch.Tensor:
+        """Compute optional P3.3 LLM-JEPA future-hidden prediction + SIGReg isotropic covariance loss."""
+        aux = torch.tensor(0.0, device=x.device, dtype=torch.float32)
+        if self.config.jepa_weight > 0.0 and self.jepa_pred is not None:
+            h_k = self.config.jepa_horizon
+            if x.size(1) > h_k:
+                pred = F.normalize(self.jepa_pred(x[:, :-h_k, :]).float(), p=2, dim=-1)
+                tgt = F.normalize(x[:, h_k:, :].detach().float(), p=2, dim=-1)
+                jepa_loss = (1.0 - (pred * tgt).sum(dim=-1)).mean()
+                aux = aux + self.config.jepa_weight * jepa_loss
+        if self.config.sigreg_weight > 0.0:
+            # SIGReg: push normalized hidden-state covariance toward isotropic identity (kills rank collapse!)
+            xf = x.float().reshape(-1, x.size(-1))
+            xf = xf - xf.mean(dim=0, keepdim=True)
+            std = xf.std(dim=0, unbiased=False, keepdim=True).clamp_min(1e-4)
+            xn = xf / std
+            cov = (xn.T @ xn) / float(max(1, xn.size(0)))
+            eye = torch.eye(cov.size(0), device=x.device, dtype=torch.float32)
+            sig_loss = ((cov - eye) ** 2).mean()
+            aux = aux + self.config.sigreg_weight * sig_loss
+        return aux
+
     def forward_loss(self, idx: torch.Tensor, targets: torch.Tensor) -> torch.Tensor:
         """Fast training path using chunked Triton linear CE without full logit materialization."""
         x = self.forward_hidden(idx)
         if self.config.use_fused_linear_ce:
-            return self.fused_linear_ce(x, self.lm_head.weight, targets)
-        logits = self.lm_head(x)
-        return self.loss_fn(logits, targets)
+            loss = self.fused_linear_ce(x, self.lm_head.weight, targets)
+        else:
+            logits = self.lm_head(x)
+            loss = self.loss_fn(logits, targets)
+        if self.training and (self.config.jepa_weight > 0.0 or self.config.sigreg_weight > 0.0):
+            loss = loss + self._aux_jepa_sigreg_loss(x)
+        return loss
 
     def forward(
         self,

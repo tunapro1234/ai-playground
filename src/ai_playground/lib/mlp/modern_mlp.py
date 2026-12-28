@@ -16,6 +16,17 @@ def relu_squared(x: torch.Tensor) -> torch.Tensor:
     return F.relu(x).square()
 
 
+def topk_sparse_relu(x: torch.Tensor, topk_frac: float = 0.06) -> torch.Tensor:
+    """Cortical Sparse TopK ReLU (BDH / Active-Dendrite style): keeps only top-K positive units."""
+    pos = F.relu(x)
+    d = pos.size(-1)
+    k = min(d, max(1, int(round(d * topk_frac))))
+    vals, idx = torch.topk(pos, k=k, dim=-1)
+    out = torch.zeros_like(pos)
+    out.scatter_(-1, idx, vals)
+    return out
+
+
 class XIELU(nn.Module):
     """Expanded Integral of the Exponential Linear Unit (arXiv:2411.13010).
 
@@ -55,6 +66,7 @@ class ModernMLP(nn.Module):
         hidden_dim: int | None = None,
         expansion: int = 4,
         activation: str = "xielu",
+        topk_frac: float = 0.06,
         use_canon_d: bool = True,
         dropout: float = 0.0,
         bias: bool = False,
@@ -63,9 +75,10 @@ class ModernMLP(nn.Module):
         hidden = hidden_dim if hidden_dim is not None else expansion * n_embd
         self.c_fc = nn.Linear(n_embd, hidden, bias=bias)
         self.canon_d = CanonLayer(hidden) if use_canon_d else None
+        self.topk_frac = topk_frac
         if activation == "xielu":
             self.act: nn.Module | None = XIELU()
-        elif activation == "relu2":
+        elif activation in ("relu2", "topk"):
             self.act = None
         else:
             raise ValueError(f"Unsupported activation: {activation}")
@@ -77,6 +90,11 @@ class ModernMLP(nn.Module):
         x = self.c_fc(x)
         if self.canon_d is not None:
             x = self.canon_d(x)
-        x = self.act(x) if self.act is not None else relu_squared(x)
+        if self.act is not None:
+            x = self.act(x)
+        elif self.activation_name == "topk":
+            x = topk_sparse_relu(x, self.topk_frac)
+        else:
+            x = relu_squared(x)
         x = self.c_proj(x)
         return self.dropout(x)
