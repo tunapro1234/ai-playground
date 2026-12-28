@@ -211,7 +211,7 @@ def build_qwen_d2_passages(
         rel_f = relations_fact[p_idx]
         rel_q = relations_query[p_idx]
         lines = [f" = Chronicle of Guild {p_idx + 1} = \n\n"]
-        for rep in range(7):
+        for rep in range(10):
             for e, a in zip(ents, attrs):
                 if rep % 3 == 0:
                     lines.append(f"According to municipal records, {e} {rel_f} {a}. ")
@@ -246,9 +246,9 @@ def qwen_probe_one_step_oos_lp(
     chunk: torch.Tensor,
     device: torch.device,
     probe_layers: tuple[int, ...] = (22, 23),
-    probe_lr: float = 0.015,
+    probe_lr: float = 0.15,
 ) -> tuple[float, float, torch.Tensor]:
-    """Split-half 1-step OOS LP probe on Qwen coda layers (fast, ~30 ms, restores weights)."""
+    """Split-half 1-step OOS LP probe on Qwen coda layers (fast, restores weights)."""
     x_all = chunk[:-1].unsqueeze(0).to(device)
     y_all = chunk[1:].unsqueeze(0).to(device)
     mid = x_all.size(1) // 2
@@ -277,7 +277,8 @@ def qwen_probe_one_step_oos_lp(
 
         with torch.no_grad():
             for p, g in zip(params, grads):
-                p.add_(g.to(p.dtype), alpha=-probe_lr)
+                # Normalize gradient scale so bf16 step isn't rounded to zero
+                p.copy_((p.float() - probe_lr * g.float()).to(p.dtype))
             with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
                 logits2_post = model(x2).logits
                 nll2_post, ent2_post, _ = pure_ce_and_z(logits2_post, y2)
@@ -641,10 +642,12 @@ def run_p21(model: nn.Module, tokenizer: Any, valid_vocab: int, parts: DisjointP
 
     slots = SparseEpisodicSlotMemory(
         {n: model.config.hidden_size for n in slot_targets},
-        EpisodicSlotConfig(capacity=4096, whiten_rank=128, alpha_whiten=0.90, trace_decay=0.88, trace_power=2.0, write_gate_thresh=0.15, sim_thresh=0.38, read_temp=0.05, read_scale=1.5, inner_steps=2),
+        EpisodicSlotConfig(capacity=4096, whiten_rank=64, alpha_whiten=0.99, trace_decay=0.88, trace_power=2.0, write_gate_thresh=0.15, sim_thresh=0.38, read_temp=0.05, read_scale=1.5, inner_steps=2),
     ).to(device)
     slot_stats = slots.fit_clean_subspace(fwd_fn, slot_targets, train_chunks, device)
     print(f"[P2.1b] Slot subspace: {slot_stats}", flush=True)
+    if device.type == "cuda":
+        torch.cuda.empty_cache()
 
     # 3. D2 Key-Separation Audit at 1.5B
     d2_passages = build_qwen_d2_passages(tokenizer, parts, valid_vocab, seed=1337)
@@ -667,14 +670,26 @@ def run_p21(model: nn.Module, tokenizer: Any, valid_vocab: int, parts: DisjointP
     @torch.no_grad()
     def _ext_k(ids: torch.Tensor) -> dict[str, torch.Tensor]:
         cap: dict[str, torch.Tensor] = {}
-        h1 = mod_mlp.register_forward_hook(lambda _m, inp, _o: cap.setdefault("mlp_k", fm_dual.sparsify_keys("layers.14.mlp.down_proj", inp[0])[0, -1, :].float()))
-        h2 = mod_attn.register_forward_hook(lambda _m, inp, _o: cap.setdefault("attn_k", fm_dual.sparsify_keys("layers.14.self_attn.o_proj", inp[0])[0, -1, :].float()))
-        h3 = mod_blk.register_forward_hook(lambda _m, _i, out: cap.setdefault("slot_trace_k", slots.encode_keys("layers.14", out[0] if isinstance(out, tuple) else out)[0, -1, :].float()))
+
+        def _h1(_m, inp, _o):
+            cap["mlp_k"] = fm_dual.sparsify_keys("layers.14.mlp.down_proj", inp[0])[0, -1, :].float()
+
+        def _h2(_m, inp, _o):
+            cap["attn_k"] = fm_dual.sparsify_keys("layers.14.self_attn.o_proj", inp[0])[0, -1, :].float()
+
+        def _h3(_m, _i, out):
+            cap["slot_trace_k"] = slots.encode_keys("layers.14", out[0] if isinstance(out, tuple) else out)[0, -1, :].float()
+
+        h1 = mod_mlp.register_forward_hook(_h1)
+        h2 = mod_attn.register_forward_hook(_h2)
+        h3 = mod_blk.register_forward_hook(_h3)
         try:
             with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
                 model(ids.unsqueeze(0).to(device))
         finally:
-            h1.remove(); h2.remove(); h3.remove()
+            h1.remove()
+            h2.remove()
+            h3.remove()
         return cap
 
     rnames = ["mlp_k", "attn_k", "slot_trace_k"]
@@ -993,10 +1008,11 @@ def main() -> None:
     out_dir.mkdir(parents=True, exist_ok=True)
     device = torch.device(args.device)
 
-    print(f"[P2] Loading {args.model_id} in bf16 on {device} (HF_HOME={args.hf_home})...", flush=True)
-    tokenizer = AutoTokenizer.from_pretrained(args.model_id, local_files_only=True)
+    cache_dir = str(Path(args.hf_home) / "hub")
+    print(f"[P2] Loading {args.model_id} in bf16 on {device} (cache_dir={cache_dir})...", flush=True)
+    tokenizer = AutoTokenizer.from_pretrained(args.model_id, cache_dir=cache_dir, local_files_only=True)
     model = AutoModelForCausalLM.from_pretrained(
-        args.model_id, dtype=torch.bfloat16, local_files_only=True
+        args.model_id, dtype=torch.bfloat16, cache_dir=cache_dir, local_files_only=True
     ).to(device)
     model.eval()
     for p in model.parameters():
