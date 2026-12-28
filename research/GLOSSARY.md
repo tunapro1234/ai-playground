@@ -4,7 +4,7 @@ tags: [glossary, reference, plain-english]
 aliases: ["Glossary", "Terms"]
 pillar: root
 status: active
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Plain-English Glossary
@@ -40,6 +40,10 @@ updated: 2026-12-27
 - **Predictive Coding (PC):** A brain-inspired architecture where higher layers continuously predict what lower layers should see, and only the **prediction error** (the unexpected leftover) travels upward to update internal states and local weights.
 - **STDP (Spike-Timing-Dependent Plasticity):** A biological timing rule: if Neuron A fires *just before* Neuron B (causing it), the synapse strengthens; if A fires *after* B, it weakens.
 - **Test-Time Training (TTT):** Instead of freezing model weights after training, the model runs fast mini gradient-descent updates on its own weights *while reading new input at inference time*. See [Online and Test-Time Learning](03-brain-like-and-online-llms/online-and-test-time-learning.md).
+- **Noisy-TV Problem:** When an online learner is driven by raw surprise (prediction error), random unpredictable noise (like TV static) produces maximum error and hijacks memory writes. See [Surprise, Neuromodulation, and the Noisy-TV Problem](02-local-and-biological-learning/surprise-neuromodulation-and-noisy-tv.md).
+- **Learning Progress (`LP_info`):** Measuring whether an online update actually *reduces* out-of-sample error without merely flattening output probabilities toward uniform noise—distinguishing genuinely learnable domains from static.
+- **Effective Rank (`eRank`):** A spectral measure (Roy–Vetterli entropy of singular values) revealing how many independent directions a hidden layer or fast-weight matrix is truly using; catches **Silent Rank Collapse** where a matrix shrinks to a 1D unigram bias. See [Middle-Layer Grafting and Latent Thinking](03-brain-like-and-online-llms/middle-layer-grafting-and-latent-thinking.md).
+- **AlphaEdit Null-Space Projection:** Projecting online memory writes orthogonally to the principal feature directions of old knowledge so new facts can be written with minimal catastrophic forgetting.
 
 ---
 

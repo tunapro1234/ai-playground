@@ -4,7 +4,7 @@ tags: [moc, local-learning, predictive-coding, hebbian, stdp, e-prop, cls, backp
 aliases: ["Local Learning MOC", "Biological Learning MOC"]
 pillar: 02-local-and-biological-learning
 status: active
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Map of Content: Local & Biologically Plausible Learning
@@ -24,6 +24,8 @@ updated: 2026-12-27
    - **Equilibrium Propagation & Holomorphic EP** (analog hardware killer app), **Forward-Forward** & **PEPITA** (honest scaling verdict), **Feedback Alignment / DFA**, and **Zeroth-Order / MeZO / LoZO** (12x lower memory LLM fine-tuning).
 4. **[Complementary Learning Systems (Hippocampus + Neocortex)](complementary-learning-systems.md)**
    - Fast episodic encoding + slow semantic consolidation + "sleep replay": **Larimar**, **HippoRAG 2**, **Google's Sleep LLM framework (2025–2026)**, and **HiCL**—currently the highest-impact brain-inspired learning architecture in real-world AI.
+5. **[Surprise, Neuromodulation, and the Noisy-TV Problem](surprise-neuromodulation-and-noisy-tv.md)**
+   - ACh vs. NA expected/unexpected uncertainty, why naive surprise/band-pass/LP gates fail on Noisy TV and lies, **entropy-corrected `LP_info`**, MIRAS-Yaad Huber loss, gate-coupled decay, and CBP/UPGD homeostasis.
 
 ---
 

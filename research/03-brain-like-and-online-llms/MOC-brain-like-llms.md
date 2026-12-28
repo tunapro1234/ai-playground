@@ -4,7 +4,7 @@ tags: [moc, llm, spikingbrain, bdh, titans, ttt, jepa, sparse-memory, looped-tra
 aliases: ["Brain-Like LLMs MOC", "Online LLMs MOC"]
 pillar: 03-brain-like-and-online-llms
 status: active
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Map of Content: Brain-Like, Online-Learning & World-Model LLMs
@@ -26,6 +26,8 @@ updated: 2026-12-27
    - Yann LeCun & **AMI Labs** (2026): **I-JEPA, V-JEPA 2 / 2.1, VL-JEPA, LLM-JEPA, LeJEPA (SIGReg), LeWorldModel**—plus an honest breakdown of the **"JEPA Paradox" in text** and the debate over whether multimodal LLMs already learn world models.
 5. **[Sparse Memory and Looped / Recurrent-Depth Architectures](sparse-and-looped-architectures.md)**
    - **Meta Sparse Memory Layers + SMFT** (cutting catastrophic forgetting from 89% to 11% without replay!), **Huginn-3.5B**, **Retrofitted Recurrence** (`arXiv:2511.07384`), and **Mixture-of-Recursions (MoR)** for variable cortical "thinking depth."
+6. **[Middle-Layer Grafting, Latent Thinking, and Collapse Guards](middle-layer-grafting-and-latent-thinking.md)**
+   - Freezing Prelude ("Eye") and Coda ("Mouth") to graft cortical modules into the middle concept canvas with zero-init gates, avoiding the double-zero saddle, defeating Alavi 4-mode latent collapse and Silent Rank Collapse, and shielding knowledge via AlphaEdit null-space projection.
 
 ---
 

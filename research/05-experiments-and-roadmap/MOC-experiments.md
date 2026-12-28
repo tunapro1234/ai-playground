@@ -4,7 +4,7 @@ tags: [moc, experiments, benchmarks, roadmap, ai-playground, cortical-generality
 aliases: ["Experiments MOC", "Roadmap MOC"]
 pillar: 05-experiments-and-roadmap
 status: active
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Map of Content: Experiments & Integration Roadmap
@@ -22,6 +22,10 @@ updated: 2026-12-27
    - Why raw cross-entropy on a static dataset hides the real strengths of brain-like networks, and 6 concrete metrics to log alongside `bpb`/`ppl`: **online adaptation slope**, **forgetting retention ratio**, **regime-shift recovery**, **surprise calibration**, **effective data multiplier**, and **co-adaptation convergence**.
 3. **[Roadmap to Brain Integration](roadmap-to-brain-integration.md)**
    - A realistic, phased solo-researcher path from our current 51M GPT baselines on consumer GPUs (RTX 3070 8 GB / RTX 3060 12 GB) -> cortical & online modules -> two-learner co-adaptive toy simulator -> real open-source brain datasets & foundation models (**Meta UBM**, **TRIBE v2**, **FALCON**, **MOABB**, **Meta sEMG**).
+4. **[Red-Team Audit Checklist & Falsifiable Evaluation Protocol](red-team-audit-checklist.md)**
+   - Hard empirical anti-illusion controls (`TTT-Off`, `RDumb`, Equal-Update Flat Control, Swapped-Document & Binding Margin tests, norm-preserving corruption probes) and preregistered `PASS / PARTIAL / FAIL` thresholds.
+5. **[Jumpstarted Predictive-Plastic Brain Blueprint (`PlasticGPT`)](jumpstarted-plastic-brain-blueprint.md)**
+   - Exact modular architecture, piece-by-piece GPU implementation sequence, and live empirical verdict ledger built atop our pretrained 51M WikiText-103 `GPT`.
 
 ---
 

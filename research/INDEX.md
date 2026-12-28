@@ -4,7 +4,7 @@ tags: [index, moc, neuroai, cortical-columns, local-learning, bci, world-models]
 aliases: ["Research Index", "Vault Home", "Brain-Like AI Map"]
 pillar: root
 status: active
-updated: 2026-12-27
+updated: 2026-12-28
 ---
 
 # Brain-Like AI, Cortical Algorithms & Brain Integration — Research Vault
@@ -63,6 +63,7 @@ flowchart TD
 - [Hebbian, STDP, Three-Factor Rules, and Fly Circuits](02-local-and-biological-learning/hebbian-stdp-and-three-factor.md) — Why raw STDP stalls, e-prop / OTTT / OSTL ($O(1)$ online memory), Burstprop / BurstCCN, SoftHebb, and FlyPrompt / Fly-CL (ICLR 2026).
 - [Backpropagation Alternatives (Honest Reality Check)](02-local-and-biological-learning/backprop-alternatives.md) — Equilibrium Propagation (hEP), Forward-Forward, PEPITA, Feedback Alignment / DFA, and Zeroth-Order (MeZO / LoZO).
 - [Complementary Learning Systems (Hippocampus + Neocortex)](02-local-and-biological-learning/complementary-learning-systems.md) — Fast online episodic memory + slow offline consolidation + "sleep replay" (Larimar, HippoRAG 2, Google Sleep LLMs, HiCL).
+- [Surprise, Neuromodulation, and the Noisy-TV Problem](02-local-and-biological-learning/surprise-neuromodulation-and-noisy-tv.md) — ACh vs. NA uncertainty, why naive surprise/band-pass/LP gates fail on noise and lies, entropy-corrected `LP_info`, MIRAS-Yaad Huber loss, and homeostasis (CBP/UPGD).
 
 ### Pillar 03 — [Brain-Like and Online LLMs](03-brain-like-and-online-llms/MOC-brain-like-llms.md)
 *Bridging offline pretrained world knowledge with spiking sparsity, online test-time plasticity, latent world models, and variable thinking depth.*
@@ -71,6 +72,7 @@ flowchart TD
 - [Online and Test-Time Learning LLMs](03-brain-like-and-online-llms/online-and-test-time-learning.md) — Titans, Nested Learning / Hope, TTT / TTT-E2E / In-Place TTT (ICLR 2026 Oral), SEAL, and Gated DeltaNet / RWKV-7.
 - [JEPA and World Models](03-brain-like-and-online-llms/jepa-and-world-models.md) — Yann LeCun & AMI Labs (2026), V-JEPA 2 / 2.1, VL-JEPA, LLM-JEPA, LeJEPA (SIGReg), the "JEPA Paradox" in text, and the autoregressive vs. latent world-model debate.
 - [Sparse Memory and Looped / Recurrent-Depth Architectures](03-brain-like-and-online-llms/sparse-and-looped-architectures.md) — Meta Sparse Memory Layers + SMFT (11% vs. 89% forgetting!), Huginn-3.5B, Retrofitted Recurrence, and Mixture-of-Recursions (MoR).
+- [Middle-Layer Grafting, Latent Thinking, and Collapse Guards](03-brain-like-and-online-llms/middle-layer-grafting-and-latent-thinking.md) — *Layers as Painters* Prelude/Canvas/Coda split, zero-init saddle avoidance, Alavi 4-mode collapse guards, AlphaEdit null-space projection, and Silent Rank Collapse tracking.
 
 ### Pillar 04 — [Brain Foundation Models and Brain-Computer Interfaces](04-brain-foundation-models-and-bci/MOC-brain-models-and-bci.md)
 *The hardware and foundation-model ecosystem bridging real human brains with artificial neural networks.*
@@ -84,6 +86,8 @@ flowchart TD
 - [Testing Cortical Generality in `ai-playground`](05-experiments-and-roadmap/testing-cortical-generality.md) — Concrete, fair experiments to test whether cortical-column and local-learning algorithms actually work.
 - [Metrics Beyond Next-Token Loss](05-experiments-and-roadmap/metrics-beyond-next-token-loss.md) — Why raw cross-entropy is too narrow, and how to measure online adaptation, forgetting resistance, surprise calibration, and co-adaptation.
 - [Roadmap to Brain Integration](05-experiments-and-roadmap/roadmap-to-brain-integration.md) — Practical phased path from cortical primitives and two-learner toy simulators to hooking into public brain foundation models (UBM, TRIBE v2, FALCON, MOABB, sEMG).
+- [Red-Team Audit Checklist & Falsifiable Evaluation Protocol](05-experiments-and-roadmap/red-team-audit-checklist.md) — Defeating `TTT-Off`, `RDumb`, Pause-Token placebos, white-noise fake LP, and norm-cheats via our 4-Suite harness (`eval_brain.py`) and preregistered thresholds.
+- [Jumpstarted Predictive-Plastic Brain Blueprint (`PlasticGPT`)](05-experiments-and-roadmap/jumpstarted-plastic-brain-blueprint.md) — Concrete modular architecture and step-by-step GPU experiment roadmap bolting Pieces 1, 2, and 3 onto our pretrained 51M GPT.
 
 ---
 
