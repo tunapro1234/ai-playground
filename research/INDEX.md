@@ -88,6 +88,7 @@ flowchart TD
 - [Roadmap to Brain Integration](05-experiments-and-roadmap/roadmap-to-brain-integration.md) — Practical phased path from cortical primitives and two-learner toy simulators to hooking into public brain foundation models (UBM, TRIBE v2, FALCON, MOABB, sEMG).
 - [Red-Team Audit Checklist & Falsifiable Evaluation Protocol](05-experiments-and-roadmap/red-team-audit-checklist.md) — Defeating `TTT-Off`, `RDumb`, Pause-Token placebos, white-noise fake LP, and norm-cheats via our 4-Suite harness (`eval_brain.py`) and preregistered thresholds.
 - [Jumpstarted Predictive-Plastic Brain Blueprint (`PlasticGPT`)](05-experiments-and-roadmap/jumpstarted-plastic-brain-blueprint.md) — Concrete modular architecture and step-by-step GPU experiment roadmap bolting Pieces 1, 2, and 3 onto our pretrained 51M GPT.
+- [7-Day Autonomous Frontier Research Agenda (RTX 3060)](05-experiments-and-roadmap/server-week-frontier-agenda.md) — 4-track weekly autonomous research playbook for `aip-main` (Attention/Slot memory, 1B–1.5B scale-up, from-scratch brain-like 51M pretraining, and Wake-Sleep CLS marathon).
 
 ---
 
