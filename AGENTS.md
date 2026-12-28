@@ -31,3 +31,9 @@
 - **Training visibility (`loss-term` tmux):** Always run training commands inside the `loss-term` tmux session (create it if it does not exist) so the user can attach and watch live training output and loss curves in their terminal.
 - Keep all common workflows runnable through concise `Makefile` targets.
 - Keep architectural decisions in `ARCHITECTURE.md` and agent rules in `AGENTS.md`.
+
+## 7. Scientific Experiment Discipline (sim.tunapro.xyz Style)
+- **Single-variable controlled changes:** Unless explicitly asked to bundle a milestone, each new experiment must change **one controlled variable** relative to its `parent` so every delta-loss / delta-bpb is attributable.
+- **Preregistered hypothesis before launch:** Before starting an experiment, state the `parent`, the exact `changed` variable, the research `question` + reasoning, and a **falsifiable `hypothesis`** with a numeric threshold (e.g., `val_bpb` drops by at least `0.003` against parent). Failed hypotheses are valuable data and stay recorded in the tree.
+- **Branching trees over flat chains:** Actively run **parallel sibling experiments** off the same parent to compare competing mechanisms side-by-side (mirroring `sim.tunapro.xyz`) rather than only chaining runs in a single straight line.
+- Keep every run's parent, changed variable, hypothesis, and verdict synced in `site/registry.json` so `play.tunapro.xyz` reflects the live research tree.
