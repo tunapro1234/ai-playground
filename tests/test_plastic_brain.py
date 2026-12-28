@@ -20,6 +20,12 @@ from ai_playground.lib.plasticity.fast_memory import (
     FastMemoryConfig,
     SalienceGatedFastMemory,
 )
+from ai_playground.lib.plasticity.episodic_memory import (
+    EpisodicSlotConfig,
+    HookedDeltaRuleFastMemory,
+    HookedFastMemoryConfig,
+    SparseEpisodicSlotMemory,
+)
 from ai_playground.lib.plasticity.recurrent_core import (
     EqualUpdateFlatAdapter,
     RecurrentMiddleCore,
@@ -359,6 +365,90 @@ class TestPiece3FastMemory(unittest.TestCase):
         u = getattr(fm, "null_basis_3")
         residual_proj = float((k_proj @ u).abs().max().item())
         self.assertLess(residual_proj, 1e-5)
+
+
+class TestHookedFastMemoryAndEpisodicSlots(unittest.TestCase):
+    def test_hooked_dual_attn_mlp_identity_and_update(self) -> None:
+        gpt = _tiny_gpt(seed=51)
+        plastic = PlasticGPT(gpt, PlasticGPTConfig(gpt=gpt.config))
+        plastic.eval()
+        targets = {
+            "blocks.3.attn.c_proj": gpt.blocks[3].attn.c_proj,
+            "blocks.3.mlp.c_proj": gpt.blocks[3].mlp.c_proj,
+        }
+        specs = {n: (m.in_features, m.out_features) for n, m in targets.items()}
+        mem = HookedDeltaRuleFastMemory(
+            specs,
+            HookedFastMemoryConfig(top_k_frac=0.25, eta=1.2, inner_steps=2, c_min=4.0, null_rank=8, alpha_null=0.8),
+        )
+        fwd = lambda x: plastic(x, full_logits=True)[0]
+        chunks = [torch.randint(0, 128, (25,)) for _ in range(4)]
+        stats = mem.fit_clean_subspace(fwd, targets, chunks, torch.device("cpu"))
+        self.assertTrue(bool(mem.subspace_fitted.item()))
+        self.assertEqual(len(stats), 2)
+
+        st0 = mem.init_state("cpu")
+        idx = chunks[0][:-1].unsqueeze(0)
+        with torch.no_grad():
+            l_base = fwd(idx)
+            l_zero = mem.forward_with_state(fwd, targets, idx, st0)
+        self.assertLess(float((l_base - l_zero).abs().max().item()), 1e-6)
+
+        ce_pre = float(pure_ce_and_z(l_base, chunks[0][1:].unsqueeze(0))[0].mean().item())
+        st1, diag1 = mem.update_state_from_chunk(fwd, targets, chunks[0], st0, torch.ones(24), torch.device("cpu"))
+        with torch.no_grad():
+            l_post = mem.forward_with_state(fwd, targets, idx, st1)
+        ce_post = float(pure_ce_and_z(l_post, chunks[0][1:].unsqueeze(0))[0].mean().item())
+        self.assertLess(ce_post, ce_pre)
+        self.assertGreater(diag1["frob_norm"], 0.0)
+
+        # Zero gate preserves memory bit-for-bit
+        st2, _ = mem.update_state_from_chunk(fwd, targets, chunks[1], st1, torch.zeros(24), torch.device("cpu"))
+        for n in targets:
+            self.assertTrue(torch.equal(st1.M[n], st2.M[n]))
+
+    def test_episodic_slots_causality_and_zero_gate_invariance(self) -> None:
+        gpt = _tiny_gpt(seed=53)
+        plastic = PlasticGPT(gpt, PlasticGPTConfig(gpt=gpt.config))
+        plastic.eval()
+        targets = {"blocks.4": gpt.blocks[4]}
+        dims = {"blocks.4": 64}
+        slots = SparseEpisodicSlotMemory(
+            dims,
+            EpisodicSlotConfig(
+                capacity=64,
+                whiten_rank=8,
+                alpha_whiten=0.9,
+                trace_decay=0.88,
+                use_fly_expansion=True,
+                fly_dim=128,
+                fly_top_k=16,
+                write_gate_thresh=0.1,
+                min_error_norm=0.0,
+                sim_thresh=0.2,
+                inner_steps=1,
+            ),
+        )
+        fwd = lambda x: plastic(x, full_logits=True)[0]
+        chunks = [torch.randint(0, 128, (25,)) for _ in range(4)]
+        slots.fit_clean_subspace(fwd, targets, chunks, torch.device("cpu"))
+
+        # Strict causality of eligibility trace encoder
+        h_a = torch.randn(1, 16, 64)
+        h_b = h_a.clone()
+        h_b[:, 10:, :] = torch.randn(1, 6, 64)
+        k_a = slots.encode_keys("blocks.4", h_a)
+        k_b = slots.encode_keys("blocks.4", h_b)
+        self.assertTrue(torch.allclose(k_a[:, :10, :], k_b[:, :10, :], atol=1e-5))
+
+        st0 = slots.init_state("cpu")
+        st1, diag1 = slots.update_state_from_chunk(fwd, targets, chunks[0], st0, torch.ones(24), torch.device("cpu"))
+        self.assertGreater(diag1["num_slots"], 0.0)
+
+        # Zero gate preserves episodic slot bank bit-for-bit
+        st2, _ = slots.update_state_from_chunk(fwd, targets, chunks[1], st1, torch.zeros(24), torch.device("cpu"))
+        self.assertTrue(torch.equal(st1.keys["blocks.4"], st2.keys["blocks.4"]))
+        self.assertTrue(torch.equal(st1.vals["blocks.4"], st2.vals["blocks.4"]))
 
 
 if __name__ == "__main__":
