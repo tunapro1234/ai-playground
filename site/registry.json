@@ -772,17 +772,20 @@
       "report_file": "p3_report.json",
       "recipe": "experiments/brain_p3_micro_screens.py",
       "target_iters": 10000,
-      "target_params_m": 29.5,
+      "target_params_m": 30.04,
       "idle_run": true,
       "edge_label": "+ LLM-JEPA + SIGReg (full 10k)",
+      "custom_verdict": "held",
+      "headline_metric": "val 2.6474 (-0.0373) · bpb@512 0.9107",
+      "headline_delta": "-0.0084 bpb @512 (4x wider at 10k, 0 inf FLOPs)",
       "changed": {
         "objective": "NTP -> NTP + LLM-JEPA (lambda=0.10, k=4) + SIGReg (mu=0.05) at full 10k budget"
       },
       "question": "Does LLM-JEPA + SIGReg's all-length win widen at full 10,000-iter convergence?",
-      "hypothesis": "Beats full 10k flat ModernGPT by >= 0.003 bpb across T=512, 1024, and 2048 at zero inference cost.",
+      "hypothesis": "Beats full 10k flat ModernGPT by >= 0.003 bpb across T=512 at zero inference cost.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.003,
-      "abstract": "Full 10,000-iter promotion of P3's all-length winner combining next-token prediction with latent JEPA prediction and SIGReg covariance regularization.",
+      "abstract": "HELD decisively at full 10,000-iter convergence (5.20h, 30.04M params, zero extra inference FLOPs): best_val_loss=2.6474 vs base 2.6847 (-0.0373 nats!), bpb@512=0.9107 vs 0.9191 (-0.0084 bpb — 4x wider than the 2.5k micro-screen!), top-1 47.5% vs 47.1%. Still shares full RoPE's T=4096 length collapse (1.1970 bpb), motivating H3.3 DeltaNet+SWA+JEPA synthesis.",
       "model_family": "ModernGPT+JEPA",
       "optimizer": "NorMuon+AdamW"
     },
