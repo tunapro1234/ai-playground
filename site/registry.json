@@ -258,7 +258,7 @@
       "hypothesis": "Validation bpb drops by at least 0.050 (<= 1.1153) against the 1.1653 bpb FineWeb-Edu baseline.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.05,
-      "abstract": "Single-epoch 655.4M token iso-parameter comparison on FineWeb-Edu at fixed GPT-2 50K vocab.",
+      "abstract": "Completed (20,000 iters, 4.78h, 51.9% MFU): reached 1.0973 bpb (ppl 33.66, 37.0% top-1, train-val gap +0.060) — CONFIRMED with a massive -0.0680 bpb drop vs the 1.1653 GPT-2 FineWeb-Edu baseline at identical 51M params and 655.4M tokens.",
       "model_family": "ModernGPT",
       "optimizer": "NorMuon+AdamW"
     },
