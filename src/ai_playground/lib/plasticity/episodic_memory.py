@@ -60,6 +60,8 @@ class HookedFastMemoryConfig:
     inner_steps: int = 4
     alpha_null: float = 0.8
     null_rank: int = 128
+    rms_normalize: bool = False  # normalize updates by empirical clean output L2 norm (scale-invariant 51M->1.5B+)
+    svd_every_step: bool = True  # if False, compute exact SVD every 6 steps (exact at D3 step 18, 6x faster on 1.5B)
     gate_mode: str = "epistemic"  # "ungated", "raw_nll", "random", "epistemic"
     seed: int = 1337
 
@@ -94,7 +96,13 @@ class HookedDeltaRuleFastMemory(nn.Module):
             r = min(self.config.null_rank, max(1, d_in // 4))
             self.register_buffer(f"mean_{safe}", torch.zeros(d_in, dtype=torch.float32))
             self.register_buffer(f"null_{safe}", torch.zeros((d_in, r), dtype=torch.float32))
+            self.register_buffer(f"out_norm_{safe}", torch.tensor(1.0, dtype=torch.float32))
         self.register_buffer("subspace_fitted", torch.tensor(False))
+
+    def _scale(self, name: str, device: torch.device) -> torch.Tensor:
+        if not self.config.rms_normalize:
+            return torch.tensor(1.0, dtype=torch.float32, device=device)
+        return getattr(self, f"out_norm_{self._safe(name)}").to(device).clamp_min(1e-4)
 
     def _safe(self, name: str) -> str:
         return name.replace(".", "__")
@@ -143,15 +151,18 @@ class HookedDeltaRuleFastMemory(nn.Module):
     ) -> dict[str, float]:
         """Collect clean inputs to every hooked Linear module and fit mean + AlphaEdit basis."""
         captured: dict[str, list[torch.Tensor]] = {name: [] for name in self.target_specs}
+        out_norms: dict[str, list[float]] = {name: [] for name in self.target_specs}
         handles = []
 
         def _make_cap(n: str):
-            def _hook(_mod, inp, _out):
+            def _hook(_mod, inp, out):
                 x = inp[0]
                 if x.dim() == 3:
                     captured[n].append(x[0, ::4, :].float().cpu())
                 else:
                     captured[n].append(x[::4, :].float().cpu())
+                o = out[0] if isinstance(out, tuple) else out
+                out_norms[n].append(float(torch.linalg.norm(o.detach().float(), dim=-1).mean().item()))
             return _hook
 
         for name in self.target_specs:
@@ -182,6 +193,9 @@ class HookedDeltaRuleFastMemory(nn.Module):
             getattr(self, f"null_{safe}").copy_(top_u)
             explained = float((eigvals[-r:].sum() / eigvals.clamp_min(0).sum().clamp_min(1e-8)).item())
             stats[f"{name}_top{r}_var"] = round(explained, 4)
+            mean_out_norm = float(np.mean(out_norms[name])) if out_norms[name] else 1.0
+            getattr(self, f"out_norm_{safe}").fill_(max(mean_out_norm, 1e-4))
+            stats[f"{name}_out_norm"] = round(mean_out_norm, 4)
 
         self.subspace_fitted.fill_(True)
         return stats
@@ -198,10 +212,11 @@ class HookedDeltaRuleFastMemory(nn.Module):
 
         def _make_read(n: str):
             m_mat = mem_state.M[n]
+            scale = self._scale(n, m_mat.device)
 
             def _hook(_mod, inp, out):
                 k_hat = self.sparsify_keys(n, inp[0])
-                delta = F.linear(k_hat, m_mat)
+                delta = scale * F.linear(k_hat, m_mat)
                 return out + delta.to(out.dtype)
             return _hook
 
@@ -250,6 +265,7 @@ class HookedDeltaRuleFastMemory(nn.Module):
 
             def _make_train_hook(n: str):
                 m_mat = new_state.M[n]
+                scale = self._scale(n, m_mat.device)
 
                 def _hook(_mod, inp, out):
                     k_hat = self.sparsify_keys(n, inp[0].detach())
@@ -258,7 +274,7 @@ class HookedDeltaRuleFastMemory(nn.Module):
                     delta_leaves[n] = leaf
                     key_cache[n] = k_hat.detach()
                     pred_cache[n] = pred_d
-                    return out + leaf.to(out.dtype)
+                    return out + (scale * leaf).to(out.dtype)
                 return _hook
 
             for name in self.target_specs:
@@ -303,10 +319,14 @@ class HookedDeltaRuleFastMemory(nn.Module):
         return new_state, self._state_diagnostics(new_state, g_bar)
 
     @torch.no_grad()
-    def _state_diagnostics(self, mem_state: HookedFastMemoryState, g_bar: float) -> dict[str, float]:
+    def compute_diagnostics(self, mem_state: HookedFastMemoryState, g_bar: float = 0.0, force_svd: bool = True) -> dict[str, float]:
+        do_svd = force_svd or self.config.svd_every_step or (mem_state.step in (0, 1)) or (mem_state.step % 6 == 0)
         eranks, top1s, frobs = [], [], []
         for n in self.target_specs:
-            er, t1, _, fr = effective_rank_matrix(mem_state.M[n])
+            if do_svd:
+                er, t1, _, fr = effective_rank_matrix(mem_state.M[n])
+            else:
+                er, t1, fr = 0.0, 0.0, float(torch.linalg.norm(mem_state.M[n]).item())
             eranks.append(er)
             top1s.append(t1)
             frobs.append(fr)
@@ -316,6 +336,10 @@ class HookedDeltaRuleFastMemory(nn.Module):
             "frob_norm": float(np.mean(frobs)),
             "gate_mean": g_bar,
         }
+
+    @torch.no_grad()
+    def _state_diagnostics(self, mem_state: HookedFastMemoryState, g_bar: float) -> dict[str, float]:
+        return self.compute_diagnostics(mem_state, g_bar=g_bar, force_svd=False)
 
 
 # ---------------------------------------------------------------------------
@@ -344,6 +368,8 @@ class EpisodicSlotConfig:
     huber_delta: float = 2.5
     lambda_min: float = 0.98  # gate-coupled slot strength decay
     inner_steps: int = 2
+    rms_normalize: bool = False  # normalize slot deltas & gradients by empirical layer residual L2 norm
+    svd_every_step: bool = True  # if False, compute exact SVD every 6 steps
     gate_mode: str = "epistemic"
     seed: int = 1337
 
@@ -382,11 +408,17 @@ class SparseEpisodicSlotMemory(nn.Module):
             r = min(self.config.whiten_rank, max(1, d // 4))
             self.register_buffer(f"mean_{safe}", torch.zeros(d, dtype=torch.float32))
             self.register_buffer(f"basis_{safe}", torch.zeros((d, r), dtype=torch.float32))
+            self.register_buffer(f"res_norm_{safe}", torch.tensor(1.0, dtype=torch.float32))
             if self.config.use_fly_expansion:
                 # Sparse binary-like random projection (Fly-CL / Drosophila Kenyon cells)
                 w_fly = torch.randn((d, self.config.fly_dim), generator=gen) / (d ** 0.5)
                 self.register_buffer(f"fly_{safe}", w_fly)
         self.register_buffer("subspace_fitted", torch.tensor(False))
+
+    def _scale(self, name: str, device: torch.device) -> torch.Tensor:
+        if not self.config.rms_normalize:
+            return torch.tensor(1.0, dtype=torch.float32, device=device)
+        return getattr(self, f"res_norm_{self._safe(name)}").to(device).clamp_min(1e-4)
 
     def _safe(self, name: str) -> str:
         return name.replace(".", "__")
@@ -492,6 +524,9 @@ class SparseEpisodicSlotMemory(nn.Module):
             getattr(self, f"basis_{safe}").copy_(top_u)
             explained = float((eigvals[-r:].sum() / eigvals.clamp_min(0).sum().clamp_min(1e-8)).item())
             stats[f"{n}_whiten_top{r}_var"] = round(explained, 4)
+            mean_res_norm = float(torch.linalg.norm(all_h, dim=-1).mean().item())
+            getattr(self, f"res_norm_{safe}").fill_(max(mean_res_norm, 1e-4))
+            stats[f"{n}_res_norm"] = round(mean_res_norm, 4)
 
         self.subspace_fitted.fill_(True)
         return stats
@@ -540,7 +575,8 @@ class SparseEpisodicSlotMemory(nn.Module):
             def _hook(_mod, _inp, out):
                 is_tuple = isinstance(out, tuple)
                 h = out[0] if is_tuple else out
-                delta = self.read_layer(n, h, state)
+                scale = self._scale(n, h.device)
+                delta = scale * self.read_layer(n, h, state)
                 h_new = h + delta.to(h.dtype)
                 return (h_new,) + out[1:] if is_tuple else h_new
             return _hook
@@ -590,11 +626,12 @@ class SparseEpisodicSlotMemory(nn.Module):
                 def _hook(_mod, _inp, out):
                     is_tuple = isinstance(out, tuple)
                     h = out[0] if is_tuple else out
+                    scale = self._scale(n, h.device)
                     pred_d = self.read_layer(n, h.detach(), new_state).detach()
                     leaf = pred_d.clone().requires_grad_(True)
                     delta_leaves[n] = leaf
                     h_cache[n] = h.detach()
-                    h_new = h + leaf.to(h.dtype)
+                    h_new = h + (scale * leaf).to(h.dtype)
                     return (h_new,) + out[1:] if is_tuple else h_new
                 return _hook
 
@@ -674,15 +711,16 @@ class SparseEpisodicSlotMemory(nn.Module):
         return new_state, self._state_diagnostics(new_state, g_bar)
 
     @torch.no_grad()
-    def _state_diagnostics(self, state: EpisodicSlotState, g_bar: float) -> dict[str, float]:
+    def compute_diagnostics(self, state: EpisodicSlotState, g_bar: float = 0.0, force_svd: bool = True) -> dict[str, float]:
+        do_svd = force_svd or self.config.svd_every_step or (state.step in (0, 1)) or (state.step % 6 == 0)
         eranks, top1s, frobs, counts = [], [], [], []
         for n in self.target_dims:
             vb = state.vals[n]
             counts.append(int(vb.size(0)))
-            if vb.size(0) >= 2:
+            if do_svd and vb.size(0) >= 2:
                 er, t1, _, fr = effective_rank_matrix(vb)
             else:
-                er, t1, fr = float(vb.size(0)), 0.0, float(torch.linalg.norm(vb).item()) if vb.numel() else 0.0
+                er, t1, fr = float(min(vb.size(0), 1)), 0.0, float(torch.linalg.norm(vb).item()) if vb.numel() else 0.0
             eranks.append(er)
             top1s.append(t1)
             frobs.append(fr)
@@ -693,6 +731,160 @@ class SparseEpisodicSlotMemory(nn.Module):
             "gate_mean": g_bar,
             "num_slots": float(np.mean(counts)),
         }
+
+    @torch.no_grad()
+    def _state_diagnostics(self, state: EpisodicSlotState, g_bar: float) -> dict[str, float]:
+        return self.compute_diagnostics(state, g_bar=g_bar, force_svd=False)
+
+
+# ---------------------------------------------------------------------------
+# 2b. Two-Stage Corroboration Buffer (Defeats "Surprise Alone Learns Lies")
+# ---------------------------------------------------------------------------
+
+@dataclass
+class CorroborationConfig:
+    """Configuration for cross-episode two-stage corroboration before active memory promotion."""
+
+    key_cos_thresh: float = 0.40  # minimum entity-trace key match across independent contexts
+    val_cos_thresh: float = 0.10  # minimum error-direction alignment (rejects contradicting claims)
+    stage1_capacity: int = 4096   # bounded staging buffer capacity per layer
+    min_corroborations: int = 1   # number of distinct prior exposures required to promote
+
+
+class CorroborationBuffer:
+    """Two-stage hippocampal staging buffer blocking single-shot lies from active episodic memory.
+
+    Stage 1 holds candidate ``(key, val, strength, source_id)`` slots from each distinct
+    exposure without letting them affect inference. A slot is promoted to Stage 2
+    (active ``EpisodicSlotState``) ONLY when a *different* exposure produces a corroborating
+    entity-trace key (``cos >= key_cos_thresh``) with an aligned error direction
+    (``cos >= val_cos_thresh``).
+    """
+
+    def __init__(self, target_names: list[str] | tuple[str, ...], config: CorroborationConfig | None = None) -> None:
+        self.target_names = list(target_names)
+        self.config = config or CorroborationConfig()
+        self.reset()
+
+    def reset(self) -> None:
+        self._keys: dict[str, list[torch.Tensor]] = {n: [] for n in self.target_names}
+        self._vals: dict[str, list[torch.Tensor]] = {n: [] for n in self.target_names}
+        self._strengths: dict[str, list[torch.Tensor]] = {n: [] for n in self.target_names}
+        self._sources: dict[str, list[int]] = {n: [] for n in self.target_names}
+        self.total_candidates = 0
+        self.total_promoted = 0
+
+    @torch.no_grad()
+    def ingest_and_promote(
+        self,
+        slots_module: SparseEpisodicSlotMemory,
+        candidate_state: EpisodicSlotState,
+        active_state: EpisodicSlotState,
+        source_id: int,
+    ) -> tuple[EpisodicSlotState, dict[str, int]]:
+        """Stage candidate slots and promote only cross-source corroborated slots into ``active_state``."""
+        cfg = self.config
+        slot_cfg = slots_module.config
+        new_active = active_state.clone()
+        new_active.step += 1
+
+        n_cand = 0
+        n_prom = 0
+
+        for n in self.target_names:
+            cand_k = candidate_state.keys[n]
+            cand_v = candidate_state.vals[n]
+            cand_s = candidate_state.strengths[n]
+            if cand_k.size(0) == 0:
+                continue
+            n_cand += int(cand_k.size(0))
+            device = cand_k.device
+
+            prom_k: list[torch.Tensor] = []
+            prom_v: list[torch.Tensor] = []
+            prom_s: list[torch.Tensor] = []
+
+            if self._keys[n]:
+                buf_k = torch.cat(self._keys[n], dim=0).to(device)
+                buf_v = torch.cat(self._vals[n], dim=0).to(device)
+                buf_s = torch.cat(self._strengths[n], dim=0).to(device)
+                buf_src = torch.tensor(self._sources[n], dtype=torch.long, device=device)
+
+                sim_k = cand_k @ buf_k.T  # (M_cand, M_buf)
+                sim_k = sim_k.masked_fill((buf_src == source_id).unsqueeze(0), -1.0)
+                best_s, best_i = sim_k.max(dim=-1)
+
+                for j in range(cand_k.size(0)):
+                    if float(best_s[j].item()) >= cfg.key_cos_thresh:
+                        bi = int(best_i[j].item())
+                        v_cos = float(F.cosine_similarity(cand_v[j : j + 1], buf_v[bi : bi + 1]).item())
+                        if v_cos >= cfg.val_cos_thresh:
+                            prom_k.append(cand_k[j])
+                            prom_v.append(0.5 * (cand_v[j] + buf_v[bi]))
+                            prom_s.append(torch.maximum(cand_s[j], buf_s[bi]))
+
+            # Stage current exposure into Stage 1 (bounded FIFO)
+            self._keys[n].append(cand_k.detach().clone())
+            self._vals[n].append(cand_v.detach().clone())
+            self._strengths[n].append(cand_s.detach().clone())
+            self._sources[n].extend([source_id] * int(cand_k.size(0)))
+
+            # Prune Stage 1 if over capacity
+            total_s1 = len(self._sources[n])
+            if total_s1 > cfg.stage1_capacity:
+                cat_k = torch.cat(self._keys[n], dim=0)[-cfg.stage1_capacity :]
+                cat_v = torch.cat(self._vals[n], dim=0)[-cfg.stage1_capacity :]
+                cat_s = torch.cat(self._strengths[n], dim=0)[-cfg.stage1_capacity :]
+                self._keys[n] = [cat_k]
+                self._vals[n] = [cat_v]
+                self._strengths[n] = [cat_s]
+                self._sources[n] = self._sources[n][-cfg.stage1_capacity :]
+
+            # Merge promoted slots into Stage 2 active state with dedup + capacity cap
+            if prom_k:
+                n_prom += len(prom_k)
+                pk = torch.stack(prom_k, dim=0)
+                pv = torch.stack(prom_v, dim=0)
+                ps = torch.stack(prom_s, dim=0)
+
+                k_bank = new_active.keys[n]
+                v_bank = new_active.vals[n]
+                s_bank = new_active.strengths[n]
+
+                add_ks, add_vs, add_ss = [], [], []
+                if k_bank.size(0) > 0:
+                    sim_act = pk @ k_bank.T
+                    ms, bi_arr = sim_act.max(dim=-1)
+                    for j in range(pk.size(0)):
+                        if float(ms[j].item()) >= slot_cfg.dedup_cos_thresh:
+                            bi = int(bi_arr[j].item())
+                            v_bank[bi] = (v_bank[bi] + 0.5 * pv[j]).clamp(-slot_cfg.huber_delta, slot_cfg.huber_delta)
+                            s_bank[bi] = torch.maximum(s_bank[bi], ps[j])
+                        else:
+                            add_ks.append(pk[j])
+                            add_vs.append(pv[j])
+                            add_ss.append(ps[j])
+                else:
+                    add_ks, add_vs, add_ss = list(pk), list(pv), list(ps)
+
+                if add_ks:
+                    k_bank = torch.cat([k_bank, torch.stack(add_ks, dim=0)], dim=0)
+                    v_bank = torch.cat([v_bank, torch.stack(add_vs, dim=0)], dim=0)
+                    s_bank = torch.cat([s_bank, torch.stack(add_ss, dim=0)], dim=0)
+
+                if k_bank.size(0) > slot_cfg.capacity:
+                    keep = torch.topk(s_bank, k=slot_cfg.capacity).indices.sort().values
+                    k_bank = k_bank[keep]
+                    v_bank = v_bank[keep]
+                    s_bank = s_bank[keep]
+
+                new_active.keys[n] = k_bank
+                new_active.vals[n] = v_bank
+                new_active.strengths[n] = s_bank
+
+        self.total_candidates += n_cand
+        self.total_promoted += n_prom
+        return new_active, {"candidates": n_cand, "promoted": n_prom}
 
 
 # ---------------------------------------------------------------------------

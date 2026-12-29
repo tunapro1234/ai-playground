@@ -1,11 +1,31 @@
 {
   "brand": "ai-playground",
-  "tagline": "Controlled delta-loss experiments for transparent language models on a single RTX 3060.",
+  "tagline": "Controlled continual-learning plasticity, brain-like alternative architectures, and transparent LM experiments on a single RTX 3060.",
   "planes": [
+    {
+      "key": "plastic_brain",
+      "name": "Plastic Brain & Continual Learning",
+      "page": "index.html",
+      "question": "Can we turn frozen-prelude/coda LMs (51M -> 1.5B) and neural decoders into continual learners that resist Noisy-TV, single-shot lies, catastrophic forgetting, and internal corruption?",
+      "dataset": "Red-Team Suites A/B/D (WikiText-103, Shakespeare, FineWeb, Code, Entity Binding, Lies) + 40-Day Co-Adaptive BCI",
+      "budget": "51M GPT / 1.5B Qwen2.5 (bf16) / 64-ch BCI on single RTX 3060 (12 GB)",
+      "metric": "Post-context-clear gain, D2 Binding Margin, Lie Block %, WT Forgetting, B5 AUROC, BCI Drift Acc",
+      "bar": "Frozen TTT-Off & Naive Online SGD / LoRA baselines"
+    },
+    {
+      "key": "brain_architectures",
+      "name": "Brain-Like Architectures",
+      "page": "tree-brain-arch.html",
+      "question": "Which from-scratch brain-inspired architectures (Looped Recurrence, Gated DeltaNet+SWA, LLM-JEPA+SIGReg, Cortical TopK) beat flat ModernGPT on bpb, length extrapolation (T=512 -> 4096), and representation geometry?",
+      "dataset": "WikiText-103 (8K SuperBPE, 3.763 bytes/token)",
+      "budget": "Iso-parameter ~30M (8L/8H/512d) · 2,500-iter micro-screen -> 10,000-iter full promotion",
+      "metric": "Validation bpb at T=512, 1024, 2048, 4096 (lower is better)",
+      "bar": "Flat ModernGPT 8L/512d baseline (1.0104 bpb @ 2.5k)"
+    },
     {
       "key": "wikitext103",
       "name": "WikiText-103",
-      "page": "index.html",
+      "page": "tree-wikitext.html",
       "question": "How low can validation bits-per-byte go on 327.7M tokens of WikiText-103 at a fixed 51M parameter budget?",
       "dataset": "WikiText-103 raw (117.9M train tokens, GPT-2 BPE)",
       "budget": "51M params \u00b7 10,000 iters (327.7M tokens, ~2.78 epochs)",
@@ -359,6 +379,454 @@
       "abstract": "Single-epoch FineWeb-Edu shootout comparing DeepSeek 4-stream Birkhoff mHC directly against Kimi Block AttnRes on our 11L/576d 16K SuperBPE model.",
       "model_family": "ModernGPT",
       "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "brain_p1_1_fw20k",
+      "title": "P1.1: AlphaEdit FastMem on Converged 51M",
+      "date": "2026-12-28",
+      "plane": "plastic_brain",
+      "parent": null,
+      "run_dir": "runs/brain_p1_1_fw20k",
+      "recipe": "experiments/brain_03_fast_memory.py",
+      "target_iters": 1,
+      "target_params_m": 51.19,
+      "edge_label": "root",
+      "custom_verdict": "root",
+      "headline_metric": "D1 +0.096 · Rare +0.171 (5.7x SGD)",
+      "headline_delta": "101% NTV ret · WT_fgt +0.0019 · eRank 356",
+      "changed": {
+        "backbone": "Converged 20k FineWeb-Edu 51M GPT (also verified on 10k WT103)",
+        "plasticity": "Piece 1A LP_info gate + per-slot ridge Delta-Rule + AlphaEdit null-space"
+      },
+      "question": "Do Piece 1A + Piece 3 AlphaEdit fast weights hold their gains on fully converged 51M checkpoints without Silent Rank Collapse or catastrophic forgetting?",
+      "hypothesis": "Beats Online SGD >= 3x on D1_rare with >= 90% Noisy-TV retention, WT_fgt <= +0.01, and eRank >= 100.",
+      "abstract": "Root empirical anchor on converged 51M FineWeb-Edu & WikiText-103 checkpoints. Achieved D1_all=+0.096, D1_rare=+0.171 (5.7x Online SGD), D1_spec=+0.052 (4.7x SGD), 101% Noisy-TV retention, WT_fgt=+0.0019, eRank=355.7, Top1=0.11. Exposed the key open bottleneck: D2 paraphrased Entity->Attribute binding remained flat (+0.03) due to 0.85-0.96 syntax key collision.",
+      "model_family": "PlasticGPT-51M",
+      "optimizer": "Delta-Rule+AlphaEdit"
+    },
+    {
+      "id": "brain_p1_attn_and_slots",
+      "title": "P1.2/1.3: Attn FastMem vs Causal Trace Slots",
+      "date": "2026-12-28",
+      "plane": "plastic_brain",
+      "parent": "brain_p1_1_fw20k",
+      "run_dir": "runs/brain_p1_attn_and_slots",
+      "recipe": "experiments/brain_p1_attn_and_slots.py",
+      "target_iters": 1,
+      "target_params_m": 51.19,
+      "edge_label": "+ Causal Entity-Trace DG-CA3 Slots",
+      "custom_verdict": "held",
+      "headline_metric": "D2 +0.123 cln / +0.120 NTV (35x gap)",
+      "headline_delta": "WT_fgt +0.0003 (136x < SGD) · eRank 368",
+      "changed": {
+        "memory": "MLP-only fast weights -> Attn-only vs Dual Attn+MLP vs AlphaEdit-Whitened Causal Entity-Trace Episodic Slot Bank (N=4096, gamma=0.88)"
+      },
+      "question": "Can attention fast weights or an AlphaEdit-whitened causal entorhinal-DG eligibility trace slot bank crack the 51M D2 paraphrased entity-binding wall?",
+      "hypothesis": "Explicit whitened causal-trace episodic slots break cross-entity syntax collision (PARA_GAP >= +0.10) and achieve positive D2 binding margin post-Noisy-TV with near-zero forgetting.",
+      "abstract": "Controlled 5-arm shootout on 51M FineWeb-Edu. Attn-only (+0.008) and Dual Attn+MLP (-0.001) both failed D2 (attn_k still had 0.904 syntax collision). Fly-CL random expansion also failed (-0.005). AlphaEdit-whitened Causal Entity-Trace Episodic Slots (trace_decay=0.88, alpha_whiten=0.90) broke the wall: PARA_GAP=+0.142 (35x MLP/Attn), D2_cln=+0.123, D2_ntv=+0.120 (98% NTV retention), WT_fgt=+0.0003 (136x lower than SGD), eRank=367.8.",
+      "model_family": "PlasticGPT-51M",
+      "optimizer": "DG-CA3 Slots+AlphaEdit"
+    },
+    {
+      "id": "brain_p4_cls_homeostasis",
+      "title": "P4.1/4.2: Wake-Sleep CLS + 50-Shift Homeostasis",
+      "date": "2026-12-28",
+      "plane": "plastic_brain",
+      "parent": "brain_p1_1_fw20k",
+      "run_dir": "runs/brain_p4_cls_homeostasis",
+      "recipe": "experiments/brain_p4_cls_and_homeostasis.py",
+      "target_iters": 1,
+      "target_params_m": 51.19,
+      "edge_label": "+ Wake-Sleep CLS & Shrink-Perturb",
+      "custom_verdict": "held",
+      "headline_metric": "Mean5 5.267 (-0.37) · PlastRatio 0.772",
+      "headline_delta": "2.6x AdamW plast · 18x less dormant",
+      "changed": {
+        "consolidation": "Wake-only fast memory -> 11-cycle Wake-Sleep CLS with clean-anchor replay",
+        "homeostasis": "Standard AdamW -> Shrink & Perturb vs CBP vs nGPT across 50 continual shifts"
+      },
+      "question": "Does Wake-Sleep CLS cure wake-only fast-weight saturation across 5 domains + 3 Noisy-TV storms, and which optimizer preserves plasticity across 50 non-stationary shifts?",
+      "hypothesis": "Wake-Sleep CLS beats wake-only and RDumb on late domains with < 0.015 WT forgetting; Shrink & Perturb keeps PlasticityRatio >= 0.70 with <= 5% dormant units.",
+      "abstract": "P4.1 PASS: Wake-Sleep CLS (11 sleep cycles) cured wake-only saturation (Code CE 8.33 -> 6.44, Mean5 5.6384 -> 5.2669 = -0.37 nats), beat RDumb (5.2927), best Entity CE (2.6524), WT_fgt=+0.0094 (4.5x lower than SGD). P4.2 PASS: Across 50 shifts AdamW collapsed to PlasticityRatio=0.294 (48.6% dormant); Shrink & Perturb won decisively (PlasticityRatio=0.772 = 2.6x AdamW, 2.7% dormant = 18x lower, eRank=176.7).",
+      "model_family": "PlasticGPT-51M",
+      "optimizer": "Wake-Sleep+ShrinkPerturb"
+    },
+    {
+      "id": "brain_p2_qwen15b",
+      "title": "P2.1/2.2: Scale to Qwen2.5-1.5B + Lies Buffer",
+      "date": "2026-12-28",
+      "plane": "plastic_brain",
+      "parent": "brain_p1_attn_and_slots",
+      "run_dir": "runs/brain_p2_qwen15b",
+      "recipe": "experiments/brain_p2_qwen15b.py",
+      "target_iters": 1,
+      "target_params_m": 1543.71,
+      "edge_label": "scale 51M -> Qwen2.5-1.5B + Corrob",
+      "custom_verdict": "partial",
+      "headline_metric": "100% Lie Block · 74x Trace Gap · eRank 1223",
+      "headline_delta": "14x SGD D1 · fixed scale under-scaled ~100x",
+      "changed": {
+        "backbone": "51M GPT -> Qwen2.5-1.5B (bf16, frozen Prelude L0-6 / Coda L21-27)",
+        "defense": "Single-shot write -> Two-Stage Corroboration Buffer against fluent lies"
+      },
+      "question": "Does scaling to a pretrained 1.5B LLM unlock paraphrased entity binding, and can a Two-Stage Corroboration Buffer defeat 'Surprise Alone Learns Lies'?",
+      "hypothesis": "Causal-trace slots + AlphaEdit + Corroboration blocks >= 85% of single-shot lie damage while retaining corroborated facts and avoiding rank collapse.",
+      "abstract": "PARTIAL breakthrough at 1.5B: Key audit proved syntax collision persists even at 1.5B (mlp_k GAP=+0.001, attn_k=+0.000) while causal trace slots achieve 74x separation (+0.074). Dual AlphaEdit beat SGD 14x on D1 (+0.028 vs +0.002, WT_fgt=-0.0008, eRank=891). Corroboration blocked 100.0% of single-shot lie damage. Diagnosed the exact remaining gap: Qwen L14 residual norm (~145) is 10x larger than 51M, under-scaling fixed huber/read steps by ~100x.",
+      "model_family": "Qwen2.5-1.5B",
+      "optimizer": "Delta-Rule+Slots+Corrob"
+    },
+    {
+      "id": "brain_p23_qwen_sensor",
+      "title": "P2.3: Piece 1B Predictive-Coding Sensor @ 1.5B",
+      "date": "2026-12-28",
+      "plane": "plastic_brain",
+      "parent": "brain_p2_qwen15b",
+      "run_dir": "runs/brain_p23_qwen_sensor",
+      "recipe": "experiments/brain_p23_qwen_sensor.py",
+      "target_iters": 350,
+      "target_params_m": 8.75,
+      "edge_label": "+ Piece 1B Bidirectional PC Sensor",
+      "custom_verdict": "held",
+      "headline_metric": "B5 60deg: 100% AUROC / 100% Loc / 0% FPR",
+      "headline_delta": "Fluent lies: Output Entropy 0.798 AUROC",
+      "changed": {
+        "monitor": "None -> Self-supervised 8.75M bidirectional transition + cycle sensor on Qwen L11-L16"
+      },
+      "question": "Does self-supervised predictive-coding layer consistency detect norm+delta-norm-preserving 60deg internal corruptions and label-free fluent contradictions at 1.5B?",
+      "hypothesis": "Achieves >= 0.98 AUROC, >= 95% layer localization, and <= 5% clean Shakespeare FPR on B5 60deg rotation.",
+      "abstract": "PASS on B5 internal corruption: 1.000 AUROC, 100% layer localization, 0.0% clean Shakespeare FPR (while delta_norm collapsed to 0.408/25% and Mahalanobis hit 37.5% FPR). Honest separation on forced fluent contradictions: Piece 1B scored 0.419 while output_entropy won (0.798 AUROC) — proving Piece 1B catches internal computational/state breaks while output entropy catches on-manifold fluent falsehoods.",
+      "model_family": "Qwen2.5-1.5B+Sensor",
+      "optimizer": "AdamW (350 steps)"
+    },
+    {
+      "id": "brain_p24_qwen_recurrence",
+      "title": "P2.4: Retrofitted Recurrence @ 1.5B (Honest Fail)",
+      "date": "2026-12-28",
+      "plane": "plastic_brain",
+      "parent": "brain_p2_qwen15b",
+      "run_dir": "runs/brain_p24_qwen_recurrence",
+      "recipe": "experiments/brain_p24_qwen_recurrence.py",
+      "target_iters": 120,
+      "target_params_m": 1543.71,
+      "edge_label": "+ Retrofitted Recurrent Middle Core",
+      "custom_verdict": "failed",
+      "headline_metric": "Causal swap_batch FAIL (dAcc -0.025)",
+      "headline_delta": "Retrofitted looping fails at both 51M & 1.5B",
+      "changed": {
+        "recurrence": "Flat 1-pass middle -> Retrofitted RecurrentMiddleCore (use_refine=False) on Qwen L11-16"
+      },
+      "question": "Does retrofitting a recurrent feedback loop onto a pretrained 1.5B LLM unlock causal multi-hop OOD extrapolation (K=1..3 -> K=4..6)?",
+      "hypothesis": "Recurrent core improves K=4..6 multi-hop accuracy over flat control and shows positive causal swap_batch degradation.",
+      "abstract": "Honest FAIL: Causal swap_batch intervention gave dAcc_swap=-0.025 (no genuine multi-hop recurrent reasoning). Confirms that retrofitted looping onto pretrained non-recurrent Transformers fails at both 51M and 1.5B; recurrence must be co-trained from scratch (tested separately in Brain-Like Architectures P3.1).",
+      "model_family": "Qwen2.5-1.5B+Recurrent",
+      "optimizer": "AdamW"
+    },
+    {
+      "id": "brain_h1_qwen15b_rms",
+      "title": "H1: Scale-Invariant RMS-Normalized 1.5B Plasticity",
+      "date": "2026-12-29",
+      "plane": "plastic_brain",
+      "parent": "brain_p2_qwen15b",
+      "run_dir": "runs/brain_h1_qwen15b_rms",
+      "recipe": "experiments/brain_h1_qwen15b_rms_scaled.py",
+      "target_iters": 1,
+      "target_params_m": 1543.71,
+      "edge_label": "+ Empirical Layer-RMS Normalization",
+      "custom_verdict": "partial",
+      "headline_metric": "FactGain 40x (+0.48) · LieBlock 98.2%",
+      "headline_delta": "Dual D1 +50% (+0.042) · WT_fgt -0.0006",
+      "changed": {
+        "scaling": "Fixed huber/read_scale -> Exact chain-rule rms_normalize=True using empirical clean layer L2 norm (Qwen L14 norm=144.7)"
+      },
+      "question": "Does scaling forward deltas and backward natural gradients by empirical layer L2 norm fix the ~100x under-scaling on Qwen2.5-1.5B?",
+      "hypothesis": "Unlocks >= +0.25 corroborated fact gain with >= 85% lie block and improves Dual D1 adaptation with WT_fgt <= +0.020.",
+      "abstract": "Measured Qwen L14 residual norm=144.66 (10x 51M, 99.89% in massive-activation sink channels). RMS normalization amplified corroborated fact gain 40x (+0.28 to +0.48 nats), blocked 92.7%-98.2% of catastrophic single-shot lie damage (-4.9 to -8.0 nats on surprise-only), improved Dual AlphaEdit D1 by 1.5x (+0.042 / D1_rare +0.093) with negative forgetting (-0.0046) and eRank=1262. Identified read_scale=0.06-0.08 as the exact sweet spot.",
+      "model_family": "Qwen2.5-1.5B",
+      "optimizer": "RMS-Slots+AlphaEdit"
+    },
+    {
+      "id": "brain_h2_unified_brain",
+      "title": "H2: Unified 5-Organ Continual Brain Marathon",
+      "date": "2026-12-29",
+      "plane": "plastic_brain",
+      "parent": "brain_h1_qwen15b_rms",
+      "run_dir": "runs/brain_h2_unified_brain",
+      "recipe": "experiments/brain_h2_unified_continual_brain.py",
+      "target_iters": 1,
+      "target_params_m": 1543.71,
+      "edge_label": "+ All 5 Organs Unified Marathon",
+      "custom_verdict": "held",
+      "headline_metric": "Dom -0.042 (21x SGD) · 100% Lie Block",
+      "headline_delta": "WT_fgt -0.0641 · Fact +0.46 · 3 Sleeps",
+      "changed": {
+        "system": "Individual organs -> UnifiedContinualBrain (Piece 1A + CorroborationBuffer + RMS Trace Slots + RMS Dual AlphaEdit + Wake-Sleep CLS + Shrink-Perturb + Piece 1B Sensor)"
+      },
+      "question": "When ALL 5 winning mechanisms run simultaneously through an uninterrupted multi-threat marathon (4 domains + 3 Noisy-TV storms + 8 fluent lies + 8 corroborated facts + B5 attack), does the unified brain beat every baseline and ablation?",
+      "hypothesis": "Beats Frozen Base, Online SGD, and no-corrob/no-sleep ablation simultaneously on online domain CE, negative/near-zero forgetting, >= 85% lie block, and >= +0.25 post-marathon fact retention.",
+      "abstract": "Breakthrough 5-organ integration on Qwen2.5-1.5B. Across an uninterrupted marathon with ZERO resets: MeanDom=1.5909 (-0.0422 vs frozen = 21x Online SGD's -0.0020, beating no-sleep ablation 1.5972), WT_fgt=-0.0641 (negative forgetting — improved general holdout!), 100.0% single-shot lie block (+9.51 vs ablation's crashed +3.04), +0.46 nats corroborated fact gain surviving all subsequent domains & 3 Noisy-TV storms, 3 Sleep consolidation cycles, eRank=900.3. Note: Piece 1B veto threshold z=5.0 was slightly above chunk-mean B5 z-score (clean tuning follow-up).",
+      "model_family": "UnifiedContinualBrain-1.5B",
+      "optimizer": "Wake-Sleep+AlphaEdit+Corrob"
+    },
+    {
+      "id": "brain_h4_coadaptive_bci",
+      "title": "H4: Two-Learner Co-Adaptive Neural/BCI Drift Sim",
+      "date": "2026-12-29",
+      "plane": "plastic_brain",
+      "parent": "brain_h2_unified_brain",
+      "run_dir": "runs/brain_h4_coadaptive_bci",
+      "recipe": "experiments/brain_h4_coadaptive_bci_sim.py",
+      "target_iters": 40,
+      "target_params_m": 0.01,
+      "edge_label": "transfer beyond text -> 40-day BCI drift",
+      "custom_verdict": "held",
+      "headline_metric": "D20-40 35.5% (+21.6% vs frz) · 100% ArtVeto",
+      "headline_delta": "0.00% storm drop · 0% dormant · 66% Day0 ret",
+      "changed": {
+        "domain": "Text LLMs -> Closed-loop 64-ch drifting cortical encoder + co-adaptive plastic BCI decoder (40 days + 8 artifact storms)"
+      },
+      "question": "Do our continual-learning principles (Artifact/Noisy-TV Gating + Wake-Sleep Replay + Shrink & Perturb Homeostasis + ErrP feedback) transfer beyond text to non-stationary neural/BCI drift?",
+      "hypothesis": "Unified plastic decoder beats frozen by >= +20% and naive online SGD by >= +10% across Days 20-40, with <= 3% artifact storm drop and <= 10% dormant neurons.",
+      "abstract": "Clean PASS in 5.4s: Across 40 days of continuous orthogonal electrode manifold drift, channel dropouts, and 8 high-amplitude artifact storms, unified_plastic_decoder hit 56.6% overall / 35.5% late Days 20-40 (+21.6% over frozen 13.9%, +20.3% over naive online SGD 15.2%), blocked 100.0% of artifact bursts (0.00% storm drop), kept 0.0% dormant neurons, and retained 66.0% Day-0 accuracy (2.2x higher retention than supervised oracle 29.1%).",
+      "model_family": "PlasticBCIDecoder",
+      "optimizer": "ErrP+Gate+Replay+S&P"
+    },
+    {
+      "id": "p3_base_modern",
+      "title": "P3.0: Flat ModernGPT 29.5M (Micro-Screen Root)",
+      "date": "2026-12-28",
+      "plane": "brain_architectures",
+      "parent": null,
+      "run_dir": "runs/brain_p3_micro/p3_base_modern",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 2500,
+      "target_params_m": 29.5,
+      "edge_label": "root",
+      "custom_verdict": "root",
+      "headline_metric": "bpb 1.0104 @512 · 1.0255 @2048",
+      "headline_delta": "entity cos 0.9523 · 2.5k iters",
+      "changed": {},
+      "question": "Iso-parameter 29.5M flat ModernGPT micro-screen reference bar across T=512, 1024, 2048 and cross-entity key collision.",
+      "hypothesis": "Establishes the controlled 2,500-iter micro-screen anchor on 8K SuperBPE WikiText-103.",
+      "abstract": "Flat 8L/8H/512d ModernGPT (xIELU, AttnRes, Canon, QK-Norm, G1 gate) trained for 2,500 iters on 8K SuperBPE WikiText-103. Reached val_loss=2.8881, bpb@512=1.0104, bpb@1024=1.0042, bpb@2048=1.0255 (degrades at 4x length), cross_entity_cos=0.9523.",
+      "model_family": "ModernGPT-30M",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "p3_1_looped",
+      "title": "P3.1: From-Scratch Looped ModernGPT (2+4xR+2)",
+      "date": "2026-12-28",
+      "plane": "brain_architectures",
+      "parent": "p3_base_modern",
+      "run_dir": "runs/brain_p3_micro/p3_1_looped",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 2500,
+      "target_params_m": 29.5,
+      "edge_label": "loop middle 2+4xR+2 (R=1..3)",
+      "custom_verdict": "failed",
+      "headline_metric": "bpb 1.0279 @512 (swap +0.0085)",
+      "headline_delta": "+0.0175 worse vs flat · causal state works",
+      "changed": {
+        "depth": "Flat 8L -> Looped 2 + 4*R + 2 (R in {1..3}) with recurrent state injection"
+      },
+      "question": "Does from-scratch middle-layer recurrence learn genuine causal latent reasoning and beat iso-param flat ModernGPT?",
+      "hypothesis": "Matches or beats flat ModernGPT bpb with positive causal swap_batch delta.",
+      "abstract": "Honest FAIL on bpb (val_loss=2.9353, bpb@512=1.0279 vs flat 1.0104), though unlike retrofitted recurrence it DID learn genuine causal latent state use (d_bpb_swap_r3=+0.0085).",
+      "model_family": "LoopedModernGPT",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "p3_2_deltanet_swa",
+      "title": "P3.2: Hybrid Gated DeltaNet + SWA (W=128)",
+      "date": "2026-12-28",
+      "plane": "brain_architectures",
+      "parent": "p3_base_modern",
+      "run_dir": "runs/brain_p3_micro/p3_2_deltanet_swa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 2500,
+      "target_params_m": 29.5,
+      "edge_label": "50/50 Gated DeltaNet + SWA (W=128)",
+      "custom_verdict": "held",
+      "headline_metric": "bpb 1.0067 @2048 (-0.0188 vs attn!)",
+      "headline_delta": "Monotonic 4x zero-shot extrapolation",
+      "changed": {
+        "sequence_mixer": "100% Full RoPE Attention -> 50/50 Hybrid Chunkwise Gated DeltaNet (online fast-weight recurrence) + Sliding-Window Attention (W=128)"
+      },
+      "question": "Does replacing full attention with a 50/50 Hybrid Gated DeltaNet + SWA architecture unlock monotonic zero-shot context length extrapolation (T=512 -> 2048)?",
+      "hypothesis": "Extrapolates monotonically to 4x training length (T=2048) and beats full attention at T=2048.",
+      "abstract": "HELD on length extrapolation: While slightly behind at T=512 (1.0270 vs 1.0104), Hybrid Gated DeltaNet + SWA improved monotonically across 4x zero-shot length (1.0270 -> 1.0151 -> 1.0067), CRUSHING full attention by -0.0188 bpb at T=2048 (1.0067 vs 1.0255) with O(T) linear recurrent memory!",
+      "model_family": "HybridDeltaNet+SWA",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "p3_3_jepa_sigreg",
+      "title": "P3.3: ModernGPT + LLM-JEPA + SIGReg",
+      "date": "2026-12-28",
+      "plane": "brain_architectures",
+      "parent": "p3_base_modern",
+      "run_dir": "runs/brain_p3_micro/p3_3_jepa_sigreg",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 2500,
+      "target_params_m": 29.5,
+      "edge_label": "+ LLM-JEPA (k=4) + SIGReg",
+      "custom_verdict": "held",
+      "headline_metric": "bpb 1.0083 @512 · 1.0006 @1024",
+      "headline_delta": "ONLY variant beating base at ALL lengths!",
+      "changed": {
+        "objective": "Pure NTP -> NTP + LLM-JEPA predictive latent objective (lambda=0.10, k=4) + SIGReg covariance regularizer (mu=0.05)"
+      },
+      "question": "Does adding brain-inspired latent world-model prediction (LLM-JEPA + SIGReg) improve both next-token bpb and representation quality at zero extra inference cost?",
+      "hypothesis": "Beats flat ModernGPT across T=512, 1024, and 2048 at identical inference compute.",
+      "abstract": "HELD across all context lengths: ONLY micro-screen sibling to beat flat ModernGPT at every length (val_loss 2.8869 vs 2.8881; bpb@512 1.0083 vs 1.0104; bpb@1024 1.0006 vs 1.0042; bpb@2048 1.0223 vs 1.0255) at ZERO extra inference FLOPs. Promoted to full 10k-iter budget.",
+      "model_family": "ModernGPT+JEPA",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "p3_4_cortical_topk",
+      "title": "P3.4: Cortical Sparse TopK MLP (6% active)",
+      "date": "2026-12-28",
+      "plane": "brain_architectures",
+      "parent": "p3_base_modern",
+      "run_dir": "runs/brain_p3_micro/p3_4_cortical_topk",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 2500,
+      "target_params_m": 29.5,
+      "edge_label": "MLP: xIELU -> 6% Cortical TopK",
+      "custom_verdict": "failed",
+      "headline_metric": "bpb 1.0306 @512 · 16% faster",
+      "headline_delta": "+0.0202 worse · did not fix collision",
+      "changed": {
+        "mlp": "Dense xIELU -> Cortical k-WTA Sparse TopK MLP (6% active neurons)"
+      },
+      "question": "Does cortical 6% sparse TopK MLP naturally eliminate cross-entity key collision without external trace buffers?",
+      "hypothesis": "Matches dense bpb within 0.01 and drops cross-entity key cosine below 0.80.",
+      "abstract": "Honest FAIL: 16% faster wall-clock, but trailed dense ModernGPT (val_loss 2.9294, bpb@512=1.0306) and did NOT eliminate cross-entity syntax collision (cross_entity_cos=0.9641 vs baseline 0.9523).",
+      "model_family": "CorticalTopK-30M",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "p3_5_deltanet_jepa",
+      "title": "P3.5: Synthesis — Gated DeltaNet + SWA + LLM-JEPA",
+      "date": "2026-12-29",
+      "plane": "brain_architectures",
+      "parent": "p3_2_deltanet_swa",
+      "run_dir": "runs/brain_p3_micro/p3_5_deltanet_jepa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 2500,
+      "target_params_m": 30.07,
+      "idle_run": true,
+      "edge_label": "+ LLM-JEPA + SIGReg + T=4096",
+      "changed": {
+        "synthesis": "Combines BOTH P3 winners: 50/50 Hybrid Gated DeltaNet+SWA + LLM-JEPA (k=4) + SIGReg, plus 8x zero-shot length probe (T=4096)"
+      },
+      "question": "Does combining LLM-JEPA+SIGReg with Hybrid Gated DeltaNet+SWA close DeltaNet's T=512 gap while preserving monotonic 4x-8x zero-shot length extrapolation?",
+      "hypothesis": "Improves T=512 bpb over DeltaNet+SWA (<= 1.022) and achieves < 1.005 bpb at T=2048 & T=4096.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.005,
+      "abstract": "Architectural synthesis combining our two winning P3 micro-screens: online fast-weight recurrent Gated DeltaNet + SWA paired with latent predictive LLM-JEPA + SIGReg.",
+      "model_family": "DeltaNet+SWA+JEPA",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_full_base_modern",
+      "title": "H3.0: Full 10k Flat ModernGPT (30M Anchor)",
+      "date": "2026-12-29",
+      "plane": "brain_architectures",
+      "parent": "p3_base_modern",
+      "run_dir": "runs/brain_p3_full/p3_base_modern",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 10000,
+      "target_params_m": 29.5,
+      "idle_run": true,
+      "edge_label": "promote to full 10k iters (T=512..4096)",
+      "changed": {
+        "budget": "2,500 micro-screen -> 10,000 full iters (327.7M tokens) + T=4096 extrapolation probe"
+      },
+      "question": "What full-budget 10k-iter anchor does 8L/512d ModernGPT reach across T=512, 1024, 2048, and 4096?",
+      "hypothesis": "Establishes the full-budget 10k-iter iso-param reference bar for promoting P3 winners.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.003,
+      "abstract": "Full 10,000-iter (327.7M tokens) promotion anchor for our from-scratch brain-like architecture shootout.",
+      "model_family": "ModernGPT-30M",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_full_jepa_sigreg",
+      "title": "H3.1: Full 10k ModernGPT + LLM-JEPA + SIGReg",
+      "date": "2026-12-29",
+      "plane": "brain_architectures",
+      "parent": "h3_full_base_modern",
+      "run_dir": "runs/brain_p3_full/p3_3_jepa_sigreg",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 10000,
+      "target_params_m": 29.5,
+      "idle_run": true,
+      "edge_label": "+ LLM-JEPA + SIGReg (full 10k)",
+      "changed": {
+        "objective": "NTP -> NTP + LLM-JEPA (lambda=0.10, k=4) + SIGReg (mu=0.05) at full 10k budget"
+      },
+      "question": "Does LLM-JEPA + SIGReg's all-length win widen at full 10,000-iter convergence?",
+      "hypothesis": "Beats full 10k flat ModernGPT by >= 0.003 bpb across T=512, 1024, and 2048 at zero inference cost.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.003,
+      "abstract": "Full 10,000-iter promotion of P3's all-length winner combining next-token prediction with latent JEPA prediction and SIGReg covariance regularization.",
+      "model_family": "ModernGPT+JEPA",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_full_deltanet_swa",
+      "title": "H3.2: Full 10k Hybrid Gated DeltaNet + SWA",
+      "date": "2026-12-29",
+      "plane": "brain_architectures",
+      "parent": "h3_full_base_modern",
+      "run_dir": "runs/brain_p3_full/p3_2_deltanet_swa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 10000,
+      "target_params_m": 29.5,
+      "idle_run": true,
+      "edge_label": "50/50 Gated DeltaNet + SWA (full 10k)",
+      "changed": {
+        "sequence_mixer": "Full Attention -> 50/50 Hybrid Gated DeltaNet + SWA (W=128) at full 10k budget"
+      },
+      "question": "At full 10k-iter convergence, how strongly does Hybrid Gated DeltaNet+SWA beat full attention at 4x (T=2048) and 8x (T=4096) zero-shot context extrapolation?",
+      "hypothesis": "Beats full 10k flat ModernGPT by >= 0.020 bpb at T=2048 and T=4096 with O(T) linear recurrent memory.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.003,
+      "abstract": "Full 10,000-iter promotion of P3's zero-shot length extrapolation winner with explicit chunkwise Gated DeltaNet fast-weight recurrence.",
+      "model_family": "HybridDeltaNet+SWA",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_full_deltanet_jepa",
+      "title": "H3.3: Full 10k DeltaNet + SWA + LLM-JEPA Synthesis",
+      "date": "2026-12-29",
+      "plane": "brain_architectures",
+      "parent": "h3_full_deltanet_swa",
+      "run_dir": "runs/brain_p3_full/p3_5_deltanet_jepa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 10000,
+      "target_params_m": 30.07,
+      "idle_run": true,
+      "edge_label": "+ LLM-JEPA + SIGReg synthesis (full 10k)",
+      "changed": {
+        "synthesis": "Full 10k promotion combining Gated DeltaNet + SWA + LLM-JEPA + SIGReg"
+      },
+      "question": "Does the full 10k synthesis of our two winning brain-like mechanisms deliver both top short-context bpb and best-in-class 8x zero-shot extrapolation?",
+      "hypothesis": "Beats full 10k DeltaNet+SWA at T=512 while holding or beating its T=2048/T=4096 extrapolation.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.003,
+      "abstract": "Full-budget architectural synthesis uniting online fast-weight Gated DeltaNet recurrence, local Sliding-Window Attention, and latent predictive LLM-JEPA + SIGReg.",
+      "model_family": "DeltaNet+SWA+JEPA",
+      "optimizer": "NorMuon+AdamW"
     }
   ],
   "methods": [
@@ -522,6 +990,97 @@
       ],
       "minus": [
         "Increases total parameter count (iso-FLOP branch); requires careful held-out val bpb checks"
+      ]
+    },
+    {
+      "name": "Piece 1A: Epistemic Surprise Gate (LP_info + Floor)",
+      "kind": "Continual Learning",
+      "status": "Implemented",
+      "summary": "Entropy-corrected 1-step out-of-sample learning progress paired with a uniform-floor guard that separates learnable regime shifts from both familiar filler and unlearnable Noisy-TV static.",
+      "plus": [
+        "0.940 AUROC & 14.9x learnable/Noisy-TV selectivity (0.34% leak on 100% static)",
+        "Gate-coupled event-driven decay guarantees bit-for-bit zero erasure during noise storms"
+      ],
+      "minus": [
+        "Adds one split-half forward/backward probe pass per chunk during online ingestion"
+      ]
+    },
+    {
+      "name": "Piece 1B: Bidirectional Predictive-Coding Layer Sensor",
+      "kind": "Health Monitor",
+      "status": "Implemented",
+      "summary": "Self-supervised causal forward, backward, and cycle transition probes across middle-canvas layers trained strictly on clean unlabeled hidden states.",
+      "plus": [
+        "100% AUROC, 100% layer localization, and 0% clean OOD FPR on B5 60deg norm+delta-norm-preserving rotations at both 51M and 1.5B",
+        "Zero task labels needed; pairs cleanly with output entropy for fluent falsehood detection"
+      ],
+      "minus": [
+        "Detects internal computational/state breaks rather than on-manifold fluent factual lies (where output entropy wins)"
+      ]
+    },
+    {
+      "name": "AlphaEdit Sparse Delta-Rule + Causal Entity-Trace Slots",
+      "kind": "Fast Plasticity",
+      "status": "Implemented",
+      "summary": "Combines AlphaEdit clean-subspace orthogonal projection with RMS-normalized per-slot ridge Delta-Rule fast weights and a causal novelty-weighted entorhinal-DG episodic slot bank.",
+      "plus": [
+        "Cures Silent Rank Collapse (eRank 3 -> 356..1262, Top1 0.98 -> 0.04) with near-zero or negative WT forgetting",
+        "Breaks universal cross-entity syntax collision (35x gap at 51M, 74x at 1.5B) and scales cleanly 51M -> 1.5B via RMS normalization"
+      ],
+      "minus": [
+        "Requires a brief one-time clean-corpus subspace calibration pass before online deployment"
+      ]
+    },
+    {
+      "name": "Two-Stage Corroboration Buffer",
+      "kind": "Epistemic Safety",
+      "status": "Implemented",
+      "summary": "Stages candidate episodic writes by source_id and promotes slots into active memory ONLY when an independent exposure corroborates both entity-trace key and error gradient direction.",
+      "plus": [
+        "Blocks 98-100% of single-shot fluent lie damage ('Surprise Alone Learns Lies') with zero labels",
+        "Preserves corroborated multi-context novel facts across subsequent domains and Noisy-TV storms"
+      ],
+      "minus": [
+        "Deliberately defers genuinely true facts seen only once until a second corroborating context arrives"
+      ]
+    },
+    {
+      "name": "Wake-Sleep CLS + Shrink & Perturb Homeostasis",
+      "kind": "Consolidation",
+      "status": "Implemented",
+      "summary": "When fast weights approach capacity, consolidates salient buffered episodes interleaved with clean anchor replay into slow middle weights, applies gentle Shrink & Perturb toward pristine priors, and decays fast weights by 50%.",
+      "plus": [
+        "Cures wake-only fast-weight saturation (-0.37 nats across 5 domains + 3 Noisy-TV storms)",
+        "Preserves 2.6x higher plasticity and 18x fewer dormant neurons than AdamW across 50 continual shifts"
+      ],
+      "minus": [
+        "Requires maintaining a small bounded wake replay buffer and clean anchor chunks"
+      ]
+    },
+    {
+      "name": "Hybrid Gated DeltaNet + Sliding-Window Attention",
+      "kind": "Brain Architecture",
+      "status": "Implemented",
+      "summary": "Replaces full quadratic RoPE attention with a 50/50 hybrid of explicit chunkwise Gated DeltaNet (online fast-weight linear recurrence) and local Sliding-Window Attention (W=128).",
+      "plus": [
+        "Monotonic 4x zero-shot length extrapolation (1.0270 -> 1.0151 -> 1.0067), beating full attention by -0.0188 bpb at T=2048",
+        "O(T) memory scaling with explicit recurrent reference verified against chunkwise parallel path"
+      ],
+      "minus": [
+        "Slightly trails full attention at short T=512 training length in micro-screens (being tested with LLM-JEPA synthesis)"
+      ]
+    },
+    {
+      "name": "LLM-JEPA + SIGReg Auxiliary Objective",
+      "kind": "Representation Learning",
+      "status": "Implemented",
+      "summary": "Adds a multi-step latent world-model prediction loss (k=4 horizon) and isotropic covariance regularizer (SIGReg) alongside next-token cross-entropy.",
+      "plus": [
+        "ONLY from-scratch P3 architectural variant to beat flat ModernGPT across ALL evaluated lengths (T=512, 1024, 2048)",
+        "Zero extra inference FLOPs or latency"
+      ],
+      "minus": [
+        "Modest gain (~0.002-0.004 bpb) at 2.5k micro-screen budget; full 10k promotion queued to verify scaling"
       ]
     }
   ],

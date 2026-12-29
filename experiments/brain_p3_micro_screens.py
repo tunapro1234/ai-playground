@@ -151,6 +151,9 @@ def build_variant_config(variant: str, vocab_size: int) -> ModernGPTConfig:
     if variant == "p3_4_cortical_topk":
         base.update(activation="topk", topk_frac=0.06)
         return ModernGPTConfig(**base)
+    if variant == "p3_5_deltanet_jepa":
+        base.update(hybrid_deltanet=True, swa_window=128, deltanet_chunk_size=32, residual_mode="standard", jepa_weight=0.10, jepa_horizon=4, sigreg_weight=0.05)
+        return ModernGPTConfig(**base)
     raise ValueError(f"Unknown variant: {variant}")
 
 
@@ -211,12 +214,14 @@ def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.devi
     bpb_512 = eval_val_bpb_at_length(model, val_mm, 512, bpt, device, n_chunks=24)
     bpb_1024 = eval_val_bpb_at_length(model, val_mm, 1024, bpt, device, n_chunks=12)
     bpb_2048 = eval_val_bpb_at_length(model, val_mm, 2048, bpt, device, n_chunks=8)
+    bpb_4096 = eval_val_bpb_at_length(model, val_mm, 4096, bpt, device, n_chunks=4)
     ent_diag = eval_entity_key_collision(model, device)
 
     extra: dict[str, Any] = {
         "bpb_t512": round(bpb_512, 4),
         "bpb_t1024": round(bpb_1024, 4),
         "bpb_t2048": round(bpb_2048, 4),
+        "bpb_t4096": round(bpb_4096, 4),
         "entity_diag": ent_diag,
     }
     if variant == "p3_1_looped":
@@ -245,7 +250,7 @@ def main() -> None:
         "--variant",
         type=str,
         default="all",
-        choices=["all", "p3_base_modern", "p3_1_looped", "p3_2_deltanet_swa", "p3_3_jepa_sigreg", "p3_4_cortical_topk"],
+        choices=["all", "p3_base_modern", "p3_1_looped", "p3_2_deltanet_swa", "p3_3_jepa_sigreg", "p3_4_cortical_topk", "p3_5_deltanet_jepa"],
     )
     parser.add_argument("--max-iters", type=int, default=2500)
     parser.add_argument("--out-root", type=str, default="runs/brain_p3_micro")

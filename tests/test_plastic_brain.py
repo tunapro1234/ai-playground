@@ -21,6 +21,8 @@ from ai_playground.lib.plasticity.fast_memory import (
     SalienceGatedFastMemory,
 )
 from ai_playground.lib.plasticity.episodic_memory import (
+    CorroborationBuffer,
+    CorroborationConfig,
     EpisodicSlotConfig,
     HookedDeltaRuleFastMemory,
     HookedFastMemoryConfig,
@@ -35,6 +37,10 @@ from ai_playground.lib.plasticity.surprise import (
     LayerConsistencySensor,
     SurpriseConfig,
     SurpriseModulator,
+)
+from ai_playground.lib.plasticity.unified_brain import (
+    UnifiedBrainConfig,
+    UnifiedContinualBrain,
 )
 from ai_playground.models.gpt import GPT, GPTConfig
 from ai_playground.models.plastic_gpt import PlasticGPT, PlasticGPTConfig
@@ -385,7 +391,8 @@ class TestHookedFastMemoryAndEpisodicSlots(unittest.TestCase):
         chunks = [torch.randint(0, 128, (25,)) for _ in range(4)]
         stats = mem.fit_clean_subspace(fwd, targets, chunks, torch.device("cpu"))
         self.assertTrue(bool(mem.subspace_fitted.item()))
-        self.assertEqual(len(stats), 2)
+        self.assertGreaterEqual(len(stats), 2)
+        self.assertIn("blocks.3.mlp.c_proj_out_norm", stats)
 
         st0 = mem.init_state("cpu")
         idx = chunks[0][:-1].unsqueeze(0)
@@ -449,6 +456,160 @@ class TestHookedFastMemoryAndEpisodicSlots(unittest.TestCase):
         st2, _ = slots.update_state_from_chunk(fwd, targets, chunks[1], st1, torch.zeros(24), torch.device("cpu"))
         self.assertTrue(torch.equal(st1.keys["blocks.4"], st2.keys["blocks.4"]))
         self.assertTrue(torch.equal(st1.vals["blocks.4"], st2.vals["blocks.4"]))
+
+    def test_rms_normalize_exact_scale_invariance(self) -> None:
+        """Scaling a layer's residual stream by 10x before RMSNorm yields identical logit deltas."""
+        torch.manual_seed(61)
+        d = 32
+        vocab = 64
+
+        class _ToyRMSNet(torch.nn.Module):
+            def __init__(self, scale: float) -> None:
+                super().__init__()
+                self.emb = torch.nn.Embedding(vocab, d)
+                self.mid = torch.nn.Linear(d, d, bias=False)
+                self.scale = scale
+                self.head = torch.nn.Linear(d, vocab, bias=False)
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                h = self.mid(self.emb(x)) * self.scale
+                # Scale-invariant RMSNorm before readout (like Qwen / ModernGPT)
+                h_n = h / torch.sqrt(h.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+                return self.head(h_n)
+
+        net1 = _ToyRMSNet(scale=1.0).eval()
+        net10 = _ToyRMSNet(scale=10.0).eval()
+        net10.load_state_dict(net1.state_dict())
+
+        # Hook directly after a scaling wrapper module so both residual norm and downstream grad scale cleanly
+        class _ScaleWrap(torch.nn.Module):
+            def __init__(self, base: _ToyRMSNet) -> None:
+                super().__init__()
+                self.emb = base.emb
+                self.mid = base.mid
+                self.scale_mod = torch.nn.Identity()
+                self.scale = base.scale
+                self.head = base.head
+
+            def forward(self, x: torch.Tensor) -> torch.Tensor:
+                h = self.scale_mod(self.mid(self.emb(x)) * self.scale)
+                h_n = h / torch.sqrt(h.pow(2).mean(dim=-1, keepdim=True) + 1e-6)
+                return self.head(h_n)
+
+        w1, w10 = _ScaleWrap(net1).eval(), _ScaleWrap(net10).eval()
+        chunks = [torch.randint(0, vocab, (17,)) for _ in range(4)]
+
+        cfg = EpisodicSlotConfig(
+            capacity=64, whiten_rank=4, alpha_whiten=0.5, trace_decay=0.85,
+            write_gate_thresh=0.1, min_error_norm=0.0, sim_thresh=0.2,
+            read_scale=0.12, huber_delta=1.0, inner_steps=1, rms_normalize=True,
+        )
+        s1 = SparseEpisodicSlotMemory({"s": d}, cfg)
+        s10 = SparseEpisodicSlotMemory({"s": d}, cfg)
+        s1.fit_clean_subspace(w1, {"s": w1.scale_mod}, chunks, torch.device("cpu"))
+        s10.fit_clean_subspace(w10, {"s": w10.scale_mod}, chunks, torch.device("cpu"))
+
+        # Empirical residual norm scales exactly 10x
+        self.assertAlmostEqual(float(s10.res_norm_s.item()) / float(s1.res_norm_s.item()), 10.0, places=4)
+
+        st1, _ = s1.update_state_from_chunk(w1, {"s": w1.scale_mod}, chunks[0], s1.init_state("cpu"), torch.ones(16), torch.device("cpu"))
+        st10, _ = s10.update_state_from_chunk(w10, {"s": w10.scale_mod}, chunks[0], s10.init_state("cpu"), torch.ones(16), torch.device("cpu"))
+
+        idx = chunks[0][:-1].unsqueeze(0)
+        with torch.no_grad():
+            l1 = s1.forward_with_state(w1, {"s": w1.scale_mod}, idx, st1)
+            l10 = s10.forward_with_state(w10, {"s": w10.scale_mod}, idx, st10)
+            lbase = w1(idx)
+        # Resulting adapted logits are invariant to the 10x residual scaling!
+        self.assertGreater(float((l1 - lbase).abs().max().item()), 1e-3)
+        self.assertTrue(torch.allclose(l1, l10, atol=1e-4))
+
+    def test_corroboration_buffer_blocks_single_shot_and_promotes_second_context(self) -> None:
+        slots = SparseEpisodicSlotMemory({"l": 8}, EpisodicSlotConfig(capacity=32, huber_delta=2.0))
+        buf = CorroborationBuffer(["l"], CorroborationConfig(key_cos_thresh=0.4, val_cos_thresh=0.1))
+        active = slots.init_state("cpu")
+
+        k_lie = torch.tensor([[1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
+        v_lie = torch.tensor([[0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0, 0.0]])
+        cand_lie = slots.init_state("cpu")
+        cand_lie.keys["l"], cand_lie.vals["l"], cand_lie.strengths["l"] = k_lie, v_lie, torch.tensor([1.0])
+
+        # Exposure 1 (single-shot lie): staged, ZERO promoted!
+        active, info1 = buf.ingest_and_promote(slots, cand_lie, active, source_id=0)
+        self.assertEqual(info1["promoted"], 0)
+        self.assertEqual(active.keys["l"].size(0), 0)
+
+        # Exposure 2 (same source_id=0 repeated): still ZERO promoted!
+        active, info_same = buf.ingest_and_promote(slots, cand_lie, active, source_id=0)
+        self.assertEqual(info_same["promoted"], 0)
+        self.assertEqual(active.keys["l"].size(0), 0)
+
+        # Exposure 3 (independent source_id=1 with contradicting direction -v_lie): ZERO promoted!
+        cand_contra = slots.init_state("cpu")
+        cand_contra.keys["l"], cand_contra.vals["l"], cand_contra.strengths["l"] = k_lie, -v_lie, torch.tensor([1.0])
+        active, info_contra = buf.ingest_and_promote(slots, cand_contra, active, source_id=1)
+        self.assertEqual(info_contra["promoted"], 0)
+        self.assertEqual(active.keys["l"].size(0), 0)
+
+        # Exposure 4 (independent source_id=2 with corroborating key & aligned direction): PROMOTED!
+        k_fact2 = torch.nn.functional.normalize(k_lie + 0.2 * torch.tensor([[0.0, 0.0, 1.0, 0.0, 0.0, 0.0, 0.0, 0.0]]), dim=-1)
+        cand_corr = slots.init_state("cpu")
+        cand_corr.keys["l"], cand_corr.vals["l"], cand_corr.strengths["l"] = k_fact2, v_lie, torch.tensor([0.9])
+        active, info_corr = buf.ingest_and_promote(slots, cand_corr, active, source_id=2)
+        self.assertEqual(info_corr["promoted"], 1)
+        self.assertEqual(active.keys["l"].size(0), 1)
+
+    def test_unified_continual_brain_wake_corrob_sleep_and_veto(self) -> None:
+        gpt = _tiny_gpt(seed=73)
+        plastic = PlasticGPT(gpt, PlasticGPTConfig(gpt=gpt.config))
+        plastic.eval()
+        fwd = lambda x: plastic(x, full_logits=True)[0]
+
+        fast_targets = {"blocks.3.mlp.c_proj": gpt.blocks[3].mlp.c_proj}
+        slot_targets = {"blocks.4": gpt.blocks[4]}
+        slow_mods = {"blocks.3.mlp.c_proj": gpt.blocks[3].mlp.c_proj}
+
+        fm = HookedDeltaRuleFastMemory(
+            {"blocks.3.mlp.c_proj": (256, 64)},
+            HookedFastMemoryConfig(top_k_frac=0.25, eta=1.5, frob_cap=1.0, inner_steps=1, null_rank=8, rms_normalize=True, svd_every_step=False),
+        )
+        slots = SparseEpisodicSlotMemory(
+            {"blocks.4": 64},
+            EpisodicSlotConfig(capacity=64, whiten_rank=8, trace_decay=0.85, write_gate_thresh=0.1, min_error_norm=0.0, read_scale=0.1, huber_delta=1.0, inner_steps=1, rms_normalize=True, svd_every_step=False),
+        )
+        chunks = [torch.randint(0, 128, (25,)) for _ in range(5)]
+        fm.fit_clean_subspace(fwd, fast_targets, chunks, torch.device("cpu"))
+        slots.fit_clean_subspace(fwd, slot_targets, chunks, torch.device("cpu"))
+
+        mod = SurpriseModulator(SurpriseConfig())
+        probe_fn = lambda ch: (0.25, 0.40, torch.full((ch.numel() - 1,), 6.0))
+        sensor = LayerConsistencySensor(n_embd=64, transition_starts=(2, 3, 4), canvas_start=3, canvas_end=5, rank=16, kernel_size=4)
+        tap_mods = {i: gpt.blocks[i] for i in (2, 3, 4, 5)}
+        brain = UnifiedContinualBrain(
+            plastic, fwd, probe_fn, fm, fast_targets, slots, slot_targets, slow_mods,
+            mod, chunks, torch.device("cpu"),
+            consistency_sensor=sensor,
+            sensor_tap_modules=tap_mods,
+            config=UnifiedBrainConfig(
+                use_corroboration=True, use_sleep_cls=True, use_shrink_perturb=True,
+                use_health_veto=True, health_veto_z_thresh=1e6,
+                sleep_frob_ratio=0.01, sleep_min_episodes=2, sleep_gate_thresh=0.05,
+            ),
+        )
+        st = brain.reset()
+        # Episode 1: staged in corroboration buffer (0 promoted), fast weights updated
+        st, info1 = brain.wake_step(chunks[0], st, source_id=0, force_gate_one=True)
+        self.assertEqual(info1["promoted"], 0.0)
+        self.assertEqual(st.slot_state.keys["blocks.4"].size(0), 0)
+
+        # Episode 2 (same content from independent source_id=1): promotes slots AND triggers Sleep CLS!
+        st, info2 = brain.wake_step(chunks[0], st, source_id=1, force_gate_one=True)
+        self.assertGreater(info2["promoted"], 0.0)
+        self.assertGreater(st.slot_state.keys["blocks.4"].size(0), 0)
+        self.assertGreaterEqual(st.sleep_events, 1)
+        # Slow weights must stay restored on base module between calls
+        ev = brain.eval_chunk(chunks[1], st)
+        self.assertTrue(math.isfinite(ev["ce"]))
 
 
 if __name__ == "__main__":

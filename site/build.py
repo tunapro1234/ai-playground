@@ -38,6 +38,7 @@ MENU = [
 
 VERDICT_COLOR = {
     "held": "good",
+    "partial": "warn",
     "failed": "bad",
     "running": "warn",
     "queued": "idle",
@@ -95,8 +96,10 @@ def load_experiments(reg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[st
         summary_path = run_dir / "summary.json"
         metrics_path = run_dir / "metrics.jsonl"
         sample_path = run_dir / "sample.txt"
+        report_path = run_dir / entry.get("report_file", "report.json")
 
         summary = json.loads(summary_path.read_text(encoding="utf-8")) if summary_path.exists() else None
+        report_data = json.loads(report_path.read_text(encoding="utf-8")) if report_path.exists() else None
         metrics: list[dict[str, Any]] = []
         if metrics_path.exists():
             for line in metrics_path.read_text(encoding="utf-8").splitlines():
@@ -162,6 +165,8 @@ def load_experiments(reg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[st
         total_sec = None
         if summary and summary.get("total_time_sec"):
             total_sec = float(summary["total_time_sec"])
+        elif report_data and report_data.get("elapsed_s"):
+            total_sec = float(report_data["elapsed_s"])
         elif latest and latest.get("elapsed_sec"):
             total_sec = float(latest["elapsed_sec"])
         if len(metrics) >= 2:
@@ -183,10 +188,12 @@ def load_experiments(reg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[st
             tpi = tc.get("batch_size", 1) * tc.get("gradient_accumulation_steps", 1) * tc.get("block_size", 1)
             latest_tokens = latest_iter * tpi
 
+        has_report_finish = report_data is not None or bool(entry.get("custom_verdict"))
         exps.append(
             {
                 **entry,
                 "summary": summary,
+                "report_data": report_data,
                 "metrics": metrics,
                 "sample": sample_text,
                 "latest_iter": latest_iter,
@@ -207,7 +214,7 @@ def load_experiments(reg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[st
                     else int(entry.get("target_params_m", 0) * 1e6)
                 ),
                 "is_live": is_live,
-                "finished": summary is not None and (latest_iter >= target_iters or target_iters == 0),
+                "finished": (summary is not None and (latest_iter >= target_iters or target_iters == 0)) or (summary is None and has_report_finish),
             }
         )
 
@@ -233,9 +240,11 @@ def load_experiments(reg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[st
         e["delta_bpb_matched"] = delta_bpb_matched
         e["matched_iter"] = matched_iter
 
-        if e["parent"] is None:
+        if e.get("custom_verdict"):
+            e["verdict"] = e["custom_verdict"]
+        elif e["parent"] is None:
             e["verdict"] = "root"
-        elif not e["metrics"] and e["summary"] is None:
+        elif not e["metrics"] and e["summary"] is None and e["report_data"] is None:
             e["verdict"] = "queued"
         elif not e["finished"]:
             e["verdict"] = "running"
@@ -367,7 +376,9 @@ def render_tree_svg(exps: list[dict[str, Any]], by_id: dict[str, dict[str, Any]]
         v = e["verdict"]
         col = VERDICT_COLOR.get(v, "idle")
         cls = f"node {col}" + (" plan" if v == "queued" else "") + (" start" if v in ("held", "running") else "")
-        if e["best_bpb"] is not None:
+        if e.get("headline_metric"):
+            stat = str(e["headline_metric"])[:34]
+        elif e["best_bpb"] is not None:
             stat = f"bpb {e['best_bpb']:.4f} · ppl {e['best_ppl']:.2f}"
         elif v == "queued":
             stat = f"queued · {e['target_iters']:,} iters"
@@ -375,7 +386,10 @@ def render_tree_svg(exps: list[dict[str, Any]], by_id: dict[str, dict[str, Any]]
             stat = "starting..."
 
         sub2 = ""
-        if v == "running" and e["delta_bpb_matched"] is not None:
+        if e.get("headline_delta"):
+            d_cls = "better" if v in ("held", "root") else ("worse" if v == "failed" else "")
+            sub2 = f'<tspan class="{d_cls}">{esc(str(e["headline_delta"])[:36])}</tspan>'
+        elif v == "running" and e["delta_bpb_matched"] is not None:
             d = e["delta_bpb_matched"]
             d_cls = "better" if d < 0 else "worse"
             sub2 = (
@@ -574,9 +588,13 @@ def build_home_page(
     for e in reversed(exps):
         sub = " · ".join(f"{k}: {v}" for k, v in list(e["changed"].items())[:2]) or e["question"]
         stat = (
-            f"bpb {e['best_bpb']:.4f} (ppl {e['best_ppl']:.2f})"
-            if e["best_bpb"] is not None
-            else "queued"
+            str(e["headline_metric"])
+            if e.get("headline_metric")
+            else (
+                f"bpb {e['best_bpb']:.4f} (ppl {e['best_ppl']:.2f})"
+                if e["best_bpb"] is not None
+                else "queued"
+            )
         )
         extra = f"{e['latest_iter']:,}/{e['target_iters']:,}" if e["verdict"] == "running" else ""
         latest_rows.append(
@@ -615,7 +633,11 @@ def build_sidebar(all_exps: list[dict[str, Any]], current_id: str) -> str:
     parts = ["<h2>Experiments</h2>"]
     for e in reversed(all_exps):
         cls = "on" if e["id"] == current_id else ""
-        bpb_txt = f"bpb {e['best_bpb']:.4f}" if e["best_bpb"] is not None else e["verdict"]
+        bpb_txt = (
+            str(e["headline_metric"])[:22]
+            if e.get("headline_metric")
+            else (f"bpb {e['best_bpb']:.4f}" if e["best_bpb"] is not None else e["verdict"])
+        )
         parts.append(
             f'<a href="{e["id"]}.html" class="{cls}">'
             f'<b>{esc(e["title"])}</b>'
@@ -692,16 +714,24 @@ def build_experiment_pages(
         delta_txt = f"{e['delta_bpb']:+.4f}"
         delta_sub = "best vs parent best"
 
-    kpis = [
-        ("Best val bpb", fmt_num(e["best_bpb"], 4), f"at step {e['best_iter']:,}" if e["best_bpb"] else "-"),
-        ("Δbpb vs parent", delta_txt, delta_sub),
-        ("Best perplexity", fmt_num(e["best_ppl"], 2), f"val loss {fmt_num(e['best_val_loss'], 4)}"),
-        (
-            "Top-1 / Top-5",
-            f"{e['best_top1'] * 100:.1f}%" if e["best_top1"] else "-",
-            f"top-5 {e['best_top5'] * 100:.1f}%" if e["best_top5"] else "-",
-        ),
-    ]
+    if e.get("headline_metric") and e["best_bpb"] is None:
+        kpis = [
+            ("Headline result", str(e["headline_metric"]), e.get("headline_delta") or e["verdict"]),
+            ("Verdict", e["verdict"].upper(), e.get("edge_label") or "controlled experiment"),
+            ("Model / Backbone", e["model_family"], f"{e['params_total'] / 1e6:.2f}M params" if e["params_total"] else "-"),
+            ("Wall time", fmt_dur(e["total_sec"]), e["optimizer"]),
+        ]
+    else:
+        kpis = [
+            ("Best val bpb", fmt_num(e["best_bpb"], 4), f"at step {e['best_iter']:,}" if e["best_bpb"] else "-"),
+            ("Δbpb vs parent", delta_txt, delta_sub),
+            ("Best perplexity", fmt_num(e["best_ppl"], 2), f"val loss {fmt_num(e['best_val_loss'], 4)}"),
+            (
+                "Top-1 / Top-5",
+                f"{e['best_top1'] * 100:.1f}%" if e["best_top1"] else "-",
+                f"top-5 {e['best_top5'] * 100:.1f}%" if e["best_top5"] else "-",
+            ),
+        ]
     kpi_html = "".join(
         f'<div class="kpi"><h3>{esc(h)}</h3><div class="v">{esc(v)}</div><div class="f">{esc(f)}</div></div>'
         for h, v, f in kpis
@@ -779,34 +809,48 @@ def build_experiment_pages(
         r_part = f"<p><b>Reasoning:</b> {esc(e['reasoning'])}</p>" if e.get("reasoning") else ""
         plan_html = f'<section class="panel"><h2>Preregistered Plan</h2>{q_part}{r_part}</section>'
 
+    report_html = ""
+    if e.get("report_data") is not None:
+        pretty_rep = json.dumps(e["report_data"], indent=2)
+        if len(pretty_rep) > 12000:
+            pretty_rep = pretty_rep[:12000] + "\n... (truncated; download full JSON bundle above)"
+        report_html = f'<section class="panel"><h2>Empirical Report JSON</h2><pre class="prompt">{esc(pretty_rep)}</pre></section>'
+
+    charts_html = ""
+    if m:
+        charts_html = (
+            f'<section class="panel"><h2>Validation bits-per-byte vs tokens seen</h2>'
+            + '<p class="note">Lower is better. Dashed grey line is the parent baseline on identical data.</p>'
+            + render_line_chart(bpb_series, "Tokens seen (millions)", "Validation bpb", y_digits=3)
+            + "</section>"
+            + f'<section class="panel"><h2>Train vs validation loss</h2>'
+            + '<p class="note">Divergence between train and validation curves flags overfitting.</p>'
+            + render_line_chart(loss_series, "Training step", "Loss (nats)", y_digits=2)
+            + "</section>"
+            + f'<section class="panel"><h2>Next-token accuracy (Top-1 &amp; Top-5)</h2>'
+            + render_line_chart(acc_series, "Tokens seen (millions)", "Accuracy (%)", y_digits=1)
+            + "</section>"
+            + f'<section class="panel"><h2>Logit magnitude stability (mean log Z²)</h2>'
+            + render_line_chart(logz_series, "Training step", "Mean (log Z)^2", y_digits=1)
+            + "</section>"
+            + '<section class="panel"><h2>Evaluation log</h2>'
+            + (
+                '<div class="table-wrap"><table><thead><tr>'
+                "<th>Step</th><th>Tokens</th><th>Train</th><th>Val</th><th>PPL</th><th>BPB</th><th>ΔBPB</th><th>Top-1</th><th>LR</th>"
+                f'</tr></thead><tbody>{"".join(milestone_rows_clean)}</tbody></table></div>'
+                if milestone_rows_clean
+                else '<p class="note">No evaluation points recorded yet.</p>'
+            )
+            + "</section>"
+        )
+
     overview_body = (
         build_experiment_header(e, by_id, "overview")
         + f'<section class="panel"><div class="kpis">{kpi_html}</div></section>'
         + plan_html
         + f'<section class="panel"><h2>Abstract</h2><p>{esc(e["abstract"])}</p></section>'
-        + f'<section class="panel"><h2>Validation bits-per-byte vs tokens seen</h2>'
-        + '<p class="note">Lower is better. Dashed grey line is the parent baseline on identical data.</p>'
-        + render_line_chart(bpb_series, "Tokens seen (millions)", "Validation bpb", y_digits=3)
-        + "</section>"
-        + f'<section class="panel"><h2>Train vs validation loss</h2>'
-        + '<p class="note">Divergence between train and validation curves flags overfitting.</p>'
-        + render_line_chart(loss_series, "Training step", "Loss (nats)", y_digits=2)
-        + "</section>"
-        + f'<section class="panel"><h2>Next-token accuracy (Top-1 &amp; Top-5)</h2>'
-        + render_line_chart(acc_series, "Tokens seen (millions)", "Accuracy (%)", y_digits=1)
-        + "</section>"
-        + f'<section class="panel"><h2>Logit magnitude stability (mean log Z²)</h2>'
-        + render_line_chart(logz_series, "Training step", "Mean (log Z)^2", y_digits=1)
-        + "</section>"
-        + '<section class="panel"><h2>Evaluation log</h2>'
-        + (
-            '<div class="table-wrap"><table><thead><tr>'
-            "<th>Step</th><th>Tokens</th><th>Train</th><th>Val</th><th>PPL</th><th>BPB</th><th>ΔBPB</th><th>Top-1</th><th>LR</th>"
-            f'</tr></thead><tbody>{"".join(milestone_rows_clean)}</tbody></table></div>'
-            if milestone_rows_clean
-            else '<p class="note">No evaluation points recorded yet.</p>'
-        )
-        + "</section>"
+        + report_html
+        + charts_html
     )
 
     # 2) Samples page
@@ -873,7 +917,8 @@ def build_experiments_list(all_exps: list[dict[str, Any]]) -> str:
             [e["id"], e["title"], e["plane"], e["model_family"], e["optimizer"], e["verdict"], e["abstract"]]
         ).lower()
         db_val = e["delta_bpb_matched"] if e["delta_bpb_matched"] is not None else e["delta_bpb"]
-        db_str = f"{db_val:+.4f}" if db_val is not None else "-"
+        bpb_cell = fmt_num(e["best_bpb"], 4) if e["best_bpb"] is not None else esc(e.get("headline_metric") or "-")
+        db_str = f"{db_val:+.4f}" if db_val is not None else esc(e.get("headline_delta") or "-")
         db_cls = "n up" if (db_val is not None and db_val < 0) else "n"
         tok_s_str = f"{e['tok_s']:,.0f}" if e["tok_s"] else "-"
         rows_html.append(
@@ -885,7 +930,7 @@ def build_experiments_list(all_exps: list[dict[str, Any]]) -> str:
             f"<td>{esc(e['optimizer'])}</td>"
             f'<td class="n" data-v="{e["params_total"] or ""}">{e["params_total"] / 1e6:.2f}M</td>'
             f'<td class="n" data-v="{e["latest_tokens"] or ""}">{fmt_tokens(e["latest_tokens"])}</td>'
-            f'<td class="n" data-v="{e["best_bpb"] if e["best_bpb"] is not None else ""}">{fmt_num(e["best_bpb"], 4)}</td>'
+            f'<td class="n" data-v="{e["best_bpb"] if e["best_bpb"] is not None else ""}">{bpb_cell}</td>'
             f'<td class="{db_cls}" data-v="{db_val if db_val is not None else ""}">{db_str}</td>'
             f'<td class="n" data-v="{e["best_ppl"] if e["best_ppl"] is not None else ""}">{fmt_num(e["best_ppl"], 2)}</td>'
             f'<td class="n" data-v="{e["tok_s"] if e["tok_s"] is not None else ""}">{tok_s_str}</td>'
@@ -1037,6 +1082,7 @@ def main() -> None:
             "abstract": e["abstract"],
             "git_commit": commit,
             "summary": e["summary"],
+            "report": e["report_data"],
             "metrics": e["metrics"],
             "sample": e["sample"],
         }
