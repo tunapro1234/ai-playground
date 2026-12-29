@@ -157,7 +157,7 @@ def build_variant_config(variant: str, vocab_size: int) -> ModernGPTConfig:
     raise ValueError(f"Unknown variant: {variant}")
 
 
-def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.device) -> dict[str, Any]:
+def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.device, resume_from: str | None = None) -> dict[str, Any]:
     bpt, vocab_size = _load_bpb_factor()
     out_dir = out_root / variant
     out_dir.mkdir(parents=True, exist_ok=True)
@@ -184,8 +184,9 @@ def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.devi
         eval_interval=500,
         eval_iters=40,
         log_interval=100,
-        always_save_checkpoint=False,
+        always_save_checkpoint=True,
         save_interval=max_iters,
+        resume_from=resume_from,
         gradient_accumulation_steps=4,
         batch_size=16,
         block_size=512,
@@ -254,6 +255,7 @@ def main() -> None:
     )
     parser.add_argument("--max-iters", type=int, default=2500)
     parser.add_argument("--out-root", type=str, default="runs/brain_p3_micro")
+    parser.add_argument("--resume", type=str, default=None)
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
 
@@ -268,7 +270,7 @@ def main() -> None:
     )
     results = {}
     for v in variants:
-        results[v] = run_variant(v, out_root, args.max_iters, device)
+        results[v] = run_variant(v, out_root, args.max_iters, device, resume_from=args.resume)
         if device.type == "cuda":
             torch.cuda.empty_cache()
 

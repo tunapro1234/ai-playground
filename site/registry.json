@@ -830,6 +830,31 @@
       "abstract": "Full-budget architectural synthesis uniting online fast-weight Gated DeltaNet recurrence, local Sliding-Window Attention, and latent predictive LLM-JEPA + SIGReg.",
       "model_family": "DeltaNet+SWA+JEPA",
       "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "ablation_transformer_anatomy",
+      "title": "Transformer Anatomy: No-V, Attn/MLP Ratio & Full Head_C",
+      "date": "2026-12-29",
+      "plane": "brain_architectures",
+      "parent": "p3_base_modern",
+      "run_dir": "runs/ablation_transformer_anatomy",
+      "recipe": "experiments/ablation_transformer_anatomy.py",
+      "target_iters": 1500,
+      "target_params_m": 5.31,
+      "edge_label": "13-arm micro anatomy ablations",
+      "custom_verdict": "held",
+      "headline_metric": "2L 10x MLP 4.3275 (-0.020) · No-V +0.082",
+      "headline_delta": "Full head_C collapses (OutCos 0.394, +0.28)",
+      "changed": {
+        "group1_no_v": "Standard QKV (wei @ v) vs wei @ x (with W_o, no W_o, and iso-param 5.31M)",
+        "group2_ratio_depth": "Exact 5.31M sweep: MLP depth 2/3/4 & Attn/MLP ratio 100% Attn -> 17% Attn",
+        "group3_full_head": "head_size=C//H concat vs full head_size=C (sum raw, proj raw, sum iso) + head OutCos"
+      },
+      "question": "Is W_v replaceable, how do MLP depth and Attn/MLP ratio trade off at exact iso-params, and do full-C heads spontaneously separate subspaces without slicing?",
+      "hypothesis": "W_v is structurally needed even at iso-params; deeper narrow MLPs and Attn-only degrade sharply; full-C summed heads suffer subspace redundancy compared to C//H slicing.",
+      "abstract": "13-arm single-epoch WikiText-103 (8K SuperBPE, 12.3M tok/arm, zero overfitting) anatomy benchmark. (1) Dropping W_v hurts +0.0827 (+0.0820 even at exact 5.31M iso-param; +0.2445 without W_o) for <3% speedup. (2) At exact 5.31M, deeper narrow MLPs hurt severely (depth 3: +0.125, depth 4: +0.336) and Attn-only 12L collapses (+0.716), while wide 2-layer MLP (2L 10x d_ff) wins at 5M scale (-0.0204 & 16% faster). (3) Full head_size=C summed heads do NOT separate subspaces spontaneously (head OutCos rises 0.243 -> 0.394, loss +0.276 worse even with +40% more params, +0.285 at iso-param); adding W_o restores orthogonality (0.050) but still trails standard C//H by +0.057 despite +59% params and 30% slower throughput.",
+      "model_family": "AnatomyGPT-5.3M",
+      "optimizer": "AdamW"
     }
   ],
   "methods": [
