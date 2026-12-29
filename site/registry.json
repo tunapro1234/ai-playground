@@ -215,7 +215,7 @@
       "hypothesis": "Adding gated Engram memory lowers validation bpb by at least 0.010 (<= 0.9603) at matched FLOPs.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.01,
-      "abstract": "Iso-FLOP conditional memory branch injecting DeepSeek Engram O(1) multi-head hashed bigram/trigram lookup tables into layers 1 and 6 of our 12L/576d 8K SuperBPE model.",
+      "abstract": "Completed (12,250 iters, 3.94h, 45% MFU): reached a new WikiText-103 best of 0.9698 bpb (ppl 12.55, 49.3% top-1, gap +0.092) — -0.0005 bpb ahead of 8K SuperBPE (0.9703), REFUTED against the strict -0.010 bar. SuperBPE superwords already subsume many frequent bigrams, leaving smaller residual headroom for hashed N-gram lookup on 2.78-epoch WikiText-103.",
       "model_family": "ModernGPT+Engram",
       "optimizer": "NorMuon+AdamW"
     },
