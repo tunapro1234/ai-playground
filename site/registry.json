@@ -191,7 +191,7 @@
       "hypothesis": "16K SuperBPE lowers validation bpb by at least 0.004 (<= 0.9663) against 8K SuperBPE.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.004,
-      "abstract": "Tests the vocabulary sweet spot between 8K and 50K using a FineWeb-trained 16,384-vocab SuperBPE tokenizer matched at 50.62M parameters and exact iso-byte WikiText-103 text budget.",
+      "abstract": "Completed (10,750 iso-byte iters, 3.2h): reached 0.9800 bpb (ppl 18.28, train-val gap +0.149) — REFUTED (+0.0097 bpb worse than 8K SuperBPE's 0.9703). On 2.78-epoch WikiText-103 at 50M params, trading 1 Transformer layer (12L -> 11L) for 16K vocab increased rare-superword overfitting (+0.149 vs +0.076 gap) and lost body capacity.",
       "model_family": "ModernGPT",
       "optimizer": "NorMuon+AdamW"
     },
