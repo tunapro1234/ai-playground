@@ -855,6 +855,29 @@
       "abstract": "13-arm single-epoch WikiText-103 (8K SuperBPE, 12.3M tok/arm, zero overfitting) anatomy benchmark. (1) Dropping W_v hurts +0.0827 (+0.0820 even at exact 5.31M iso-param; +0.2445 without W_o) for <3% speedup. (2) At exact 5.31M, deeper narrow MLPs hurt severely (depth 3: +0.125, depth 4: +0.336) and Attn-only 12L collapses (+0.716), while wide 2-layer MLP (2L 10x d_ff) wins at 5M scale (-0.0204 & 16% faster). (3) Full head_size=C summed heads do NOT separate subspaces spontaneously (head OutCos rises 0.243 -> 0.394, loss +0.276 worse even with +40% more params, +0.285 at iso-param); adding W_o restores orthogonality (0.050) but still trails standard C//H by +0.057 despite +59% params and 30% slower throughput.",
       "model_family": "AnatomyGPT-5.3M",
       "optimizer": "AdamW"
+    },
+    {
+      "id": "ablation_positional_concat",
+      "title": "Positional Encoding: Add vs Concat vs RoPE vs NoPE",
+      "date": "2026-12-29",
+      "plane": "brain_architectures",
+      "parent": "ablation_transformer_anatomy",
+      "run_dir": "runs/ablation_positional_concat",
+      "recipe": "experiments/ablation_positional_concat.py",
+      "target_iters": 1500,
+      "target_params_m": 5.31,
+      "edge_label": "pos: Add vs Concat vs RoPE vs NoPE",
+      "custom_verdict": "held",
+      "headline_metric": "RoPE 4.171 (-0.178) · Add 4.348 · Concat +0.05..+0.39",
+      "headline_delta": "Concat trails Add & even NoPE (4.500)",
+      "changed": {
+        "positional": "Standard additive (e+p) vs split-width concat (32/64/128), full-width expanded concat (C=288/320), concat+linear, RoPE, and NoPE"
+      },
+      "question": "Does concatenating positional embeddings onto token embeddings outperform standard addition, and how do both compare against RoPE and NoPE?",
+      "hypothesis": "Standard addition outperforms naive concatenation because high-dimensional residual space already supports near-orthogonal superposition without breaking tied-embedding shortcuts or inflating width; RoPE beats both.",
+      "abstract": "9-arm single-epoch WikiText-103 (8K SuperBPE, 12.3M tok/arm) positional encoding shootout. RoPE crushed every alternative (val 4.1707, -0.1776 vs Add, PPL 64.76 vs 77.34 with fewer params 5.25M). Standard Add (4.3483) decisively beat every Concat variant: concat+linear (4.3943, +0.046), expanded concat C=320 (+34% params, still 4.4432 = +0.095 worse & 21% slower), expanded C=288 (4.5160, worse than zero-position NoPE 4.5004!), and split-width concat 32/64/128 (4.618 to 4.738, +0.27 to +0.39 worse).",
+      "model_family": "PosAblationGPT-5.3M",
+      "optimizer": "AdamW"
     }
   ],
   "methods": [
