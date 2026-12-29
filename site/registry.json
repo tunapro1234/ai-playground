@@ -745,9 +745,12 @@
       "report_file": "p3_report.json",
       "recipe": "experiments/brain_p3_micro_screens.py",
       "target_iters": 10000,
-      "target_params_m": 29.5,
+      "target_params_m": 29.52,
       "idle_run": true,
       "edge_label": "promote to full 10k iters (T=512..4096)",
+      "custom_verdict": "root",
+      "headline_metric": "val 2.6847 · bpb 0.919 @512 -> 1.162 @4096",
+      "headline_delta": "Full-Attn RoPE collapses +0.243 at 8x len",
       "changed": {
         "budget": "2,500 micro-screen -> 10,000 full iters (327.7M tokens) + T=4096 extrapolation probe"
       },
@@ -755,7 +758,7 @@
       "hypothesis": "Establishes the full-budget 10k-iter iso-param reference bar for promoting P3 winners.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.003,
-      "abstract": "Full 10,000-iter (327.7M tokens) promotion anchor for our from-scratch brain-like architecture shootout.",
+      "abstract": "Completed full 10,000-iter (327.7M tokens, 29.52M params) promotion anchor: best_val_loss=2.6847 (ppl 14.64, top-1 47.1%, bpb 1.0288 loader / 0.9191 val-probe @512). Exposed sharp zero-shot length collapse for full RoPE attention: 0.9191 (@512) -> 0.9440 (@1024) -> 1.0155 (@2048) -> 1.1617 (@4096, +0.2426 worse; even our 2.5k-iter DeltaNet+JEPA beat it at T=4096 by -0.1605 bpb!). cross_entity_cos=0.9711.",
       "model_family": "ModernGPT-30M",
       "optimizer": "NorMuon+AdamW"
     },
