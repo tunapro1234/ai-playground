@@ -41,13 +41,20 @@ def save_queue(items: list[dict]) -> None:
 
 
 def ensure_hdd_run_dir(run_dir_rel: str) -> Path:
-    run_name = Path(run_dir_rel).name
-    hdd_target = HDD_RUNS / run_name
-    hdd_target.mkdir(parents=True, exist_ok=True)
     local_link = ROOT / run_dir_rel
-    if not local_link.exists() and not local_link.is_symlink():
-        local_link.parent.mkdir(parents=True, exist_ok=True)
-        local_link.symlink_to(hdd_target)
+    if local_link.exists() or local_link.is_symlink():
+        local_link.mkdir(parents=True, exist_ok=True)
+        return local_link
+    local_link.parent.mkdir(parents=True, exist_ok=True)
+    if str(local_link.parent.resolve()).startswith(str(HDD_RUNS.resolve())):
+        local_link.mkdir(parents=True, exist_ok=True)
+        return local_link
+    rel = Path(run_dir_rel)
+    if rel.parts and rel.parts[0] == "runs":
+        rel = Path(*rel.parts[1:])
+    hdd_target = HDD_RUNS / rel
+    hdd_target.mkdir(parents=True, exist_ok=True)
+    local_link.symlink_to(hdd_target)
     return local_link
 
 

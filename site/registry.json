@@ -829,6 +829,9 @@
       "target_params_m": 30.07,
       "idle_run": true,
       "edge_label": "+ LLM-JEPA + SIGReg synthesis (full 10k)",
+      "custom_verdict": "refuted",
+      "headline_metric": "bpb 0.9326 @512 · 0.9119 @4096",
+      "headline_delta": "+0.0016 vs H3.2 (JEPA redundant w/ DeltaNet)",
       "changed": {
         "synthesis": "Full 10k promotion combining Gated DeltaNet + SWA + LLM-JEPA + SIGReg"
       },
@@ -836,7 +839,7 @@
       "hypothesis": "Beats full 10k DeltaNet+SWA at T=512 while holding or beating its T=2048/T=4096 extrapolation.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.003,
-      "abstract": "Full-budget architectural synthesis uniting online fast-weight Gated DeltaNet recurrence, local Sliding-Window Attention, and latent predictive LLM-JEPA + SIGReg.",
+      "abstract": "REFUTED vs H3.2 (val 2.6967 vs 2.6934; bpb 0.9326 -> 0.9191 -> 0.9164 -> 0.9119 across T=512..4096, trailing pure DeltaNet+SWA by +0.0011..+0.0016 at every length, cross_entity_cos 0.9851). Clean 2x2 factorial discovery: LLM-JEPA+SIGReg gave a huge -0.0373 nats (-0.0084 bpb) win on Full Attention (H3.1), yet added zero benefit on top of Gated DeltaNet+SWA (H3.3), indicating DeltaNet's online delta-rule state already provides predictive regularization. Pure H3.2 DeltaNet+SWA remains strictly Pareto-superior across all 4 context lengths with fewer parameters.",
       "model_family": "DeltaNet+SWA+JEPA",
       "optimizer": "NorMuon+AdamW"
     },
@@ -913,27 +916,51 @@
       "optimizer": "NorMuon+AdamW"
     },
     {
-      "id": "h3_fw_deltanet_jepa",
-      "title": "H3.5: Single-Epoch FineWeb DeltaNet + SWA + JEPA",
+      "id": "h3_fw_deltanet_swa",
+      "title": "H3.5: Single-Epoch FineWeb DeltaNet + SWA (30M)",
       "date": "2026-12-30",
       "plane": "brain_architectures",
       "parent": "h3_fw_base_modern",
-      "run_dir": "runs/brain_p3_fw/p3_5_deltanet_jepa",
+      "run_dir": "runs/brain_p3_fw/p3_2_deltanet_swa",
       "report_file": "p3_report.json",
       "recipe": "experiments/brain_p3_micro_screens.py",
       "target_iters": 12000,
-      "target_params_m": 30.07,
+      "target_params_m": 29.55,
       "idle_run": true,
-      "edge_label": "DeltaNet + SWA + LLM-JEPA (FineWeb)",
+      "edge_label": "50/50 Gated DeltaNet + SWA (FineWeb)",
       "changed": {
-        "architecture": "Flat Full Attention -> 50/50 Hybrid Gated DeltaNet + SWA + LLM-JEPA + SIGReg on single-epoch FineWeb-Edu"
+        "sequence_mixer": "Full RoPE Attention -> 50/50 Hybrid Gated DeltaNet + SWA(128) on single-epoch FineWeb-Edu"
       },
-      "question": "Does our winning brain-like synthesis (DeltaNet + SWA + JEPA) preserve monotonic 8x zero-shot length extrapolation and crush Full Attention at T=2048/4096 on single-epoch FineWeb-Edu?",
+      "question": "Does pure Hybrid Gated DeltaNet + SWA preserve monotonic 8x zero-shot length extrapolation and beat Full Attention at T=2048/4096 on fresh single-epoch FineWeb-Edu?",
       "hypothesis": "Beats single-epoch FineWeb ModernGPT by >= 0.050 bpb at T=2048 and >= 0.150 bpb at T=4096 with O(T) linear memory.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.05,
-      "abstract": "Single-epoch FineWeb-Edu (393M tokens) validation of our winning Hybrid Gated DeltaNet + SWA + LLM-JEPA + SIGReg architecture across T=512..4096.",
-      "model_family": "DeltaNet+SWA+JEPA",
+      "abstract": "Single-variable single-epoch FineWeb-Edu (393M tokens) validation of H3.2 (pure 50/50 Gated DeltaNet + SWA, which beat DeltaNet+JEPA across all 4 lengths on WikiText-103).",
+      "model_family": "DeltaNet+SWA-30M",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_fw_jepa_sigreg",
+      "title": "H3.6: Single-Epoch FineWeb LLM-JEPA + SIGReg (30M)",
+      "date": "2026-12-30",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_base_modern",
+      "run_dir": "runs/brain_p3_fw/p3_3_jepa_sigreg",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 30.04,
+      "idle_run": true,
+      "edge_label": "+ LLM-JEPA + SIGReg (single-epoch test)",
+      "changed": {
+        "aux_loss": "NTP-only -> NTP + 4-step latent LLM-JEPA + SIGReg on single-epoch FineWeb-Edu (zero token repetition)"
+      },
+      "question": "Was H3.1's -0.0373 nats (-0.0084 bpb) gain on WikiText-103 genuine representation learning, or merely multi-epoch overfitting regularization?",
+      "hypothesis": "If genuine representation learning, beats single-epoch FineWeb ModernGPT at T=512 by >= 0.005 bpb; if pure multi-epoch regularizer, gain vanishes on single-epoch data.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.005,
+      "abstract": "Critical single-variable control testing whether LLM-JEPA + SIGReg improves fresh single-epoch FineWeb-Edu (393M unseen tokens, zero repetition) or only regularizes multi-epoch memorization.",
+      "model_family": "ModernGPT+JEPA",
       "optimizer": "NorMuon+AdamW"
     }
   ],
