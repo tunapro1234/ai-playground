@@ -50,8 +50,9 @@ class ModernGPTConfig:
     use_value_residual: bool = True
     activation: str = "xielu"  # "xielu" | "relu2" | "topk"
     topk_frac: float = 0.06  # active neuron fraction when activation == "topk"
-    hybrid_deltanet: bool = False  # P3.2: 50/50 Gated DeltaNet (even) + Sliding-Window Attn (odd)
-    swa_window: int = 128  # sliding window size for odd layers when hybrid_deltanet=True
+    hybrid_deltanet: bool = False  # P3.2: hybrid Gated DeltaNet + Sliding-Window Attention
+    swa_window: int = 128  # sliding window size for SWA layers when hybrid_deltanet=True
+    swa_every_n: int = 2  # 2 = 50/50 (1:1) DeltaNet:SWA; 4 = 75/25 (3:1) Qwen3-Next/Kimi-Linear ratio
     deltanet_chunk_size: int = 32
     loop_middle: bool = False  # P3.1: from-scratch looped middle blocks (prelude + R*middle + coda)
     loop_prelude: int = 2
@@ -111,7 +112,7 @@ class ModernGPTBlock(nn.Module):
         super().__init__()
         self.ln_1 = RMSNorm(config.n_embd, use_fused=False)
         self.canon_a = CanonLayer(config.n_embd) if config.use_canon else None
-        self.is_deltanet = bool(config.hybrid_deltanet and (layer_idx % 2 == 0))
+        self.is_deltanet = bool(config.hybrid_deltanet and ((layer_idx + 1) % config.swa_every_n != 0))
         if self.is_deltanet:
             self.attn: nn.Module = GatedDeltaNetAttention(
                 n_embd=config.n_embd,

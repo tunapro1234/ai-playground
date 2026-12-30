@@ -69,6 +69,7 @@ class UnifiedBrainConfig:
 
     # Dual Health Monitor (Piece 1B internal sensor veto threshold in calibrated z-units)
     health_veto_z_thresh: float = 5.0
+    health_veto_sigma: float = 5.0
     seed: int = 1337
 
 
@@ -231,6 +232,36 @@ class UnifiedContinualBrain:
         finally:
             for h in handles:
                 h.remove()
+
+    @torch.no_grad()
+    def calibrate_health_veto(
+        self,
+        clean_chunks: list[torch.Tensor],
+        sigma: float | None = None,
+        min_std: float = 0.05,
+        headroom_ratio: float = 1.25,
+    ) -> dict[str, float]:
+        """Calibrate chunk-level Piece 1B veto threshold directly on clean chunk statistics.
+
+        Piece 1B's ``layer_z`` is normalized by per-token variance, so chunk-averaged
+        ``sensor_max_z`` has a much tighter distribution than ``N(0, 1)``. Fitting the
+        veto threshold to clean chunk means removes the per-token vs chunk-mean scale mismatch.
+        """
+        if self.sensor is None or not clean_chunks:
+            return {"threshold": float(self.config.health_veto_z_thresh), "clean_mean": 0.0, "clean_std": 0.0, "clean_max": 0.0}
+        sig = float(self.config.health_veto_sigma if sigma is None else sigma)
+        scores = [self.check_internal_health(ch)["sensor_max_z"] for ch in clean_chunks]
+        c_mean = float(np.mean(scores))
+        c_std = float(np.std(scores))
+        c_max = float(np.max(scores))
+        thresh = max(c_max * headroom_ratio + 0.15, c_mean + sig * max(c_std, min_std))
+        self.config.health_veto_z_thresh = float(thresh)
+        return {
+            "threshold": round(float(thresh), 4),
+            "clean_mean": round(c_mean, 4),
+            "clean_std": round(c_std, 4),
+            "clean_max": round(c_max, 4),
+        }
 
     def _run_sleep_consolidation(self, state: UnifiedBrainState) -> dict[str, float]:
         """Sleep phase: Shrink & Perturb homeostasis + anchor-regularized replay into slow weights."""

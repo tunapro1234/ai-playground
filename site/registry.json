@@ -965,6 +965,52 @@
       "abstract": "Critical single-variable control testing whether LLM-JEPA + SIGReg improves fresh single-epoch FineWeb-Edu (393M unseen tokens, zero repetition) or only regularizes multi-epoch memorization.",
       "model_family": "ModernGPT+JEPA",
       "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h2_v2_sensor_recal",
+      "title": "H2-v2: Chunk-Calibrated Piece 1B Veto on Unified 1.5B Brain",
+      "date": "2026-12-30",
+      "plane": "plastic_brain",
+      "parent": "h2_unified_continual_brain",
+      "run_dir": "runs/brain_h2_v2_sensor_recal",
+      "report_file": "report.json",
+      "recipe": "experiments/brain_h2_unified_continual_brain.py",
+      "target_iters": 1,
+      "target_params_m": 1543.0,
+      "idle_run": true,
+      "edge_label": "chunk-level Piece 1B veto calibration",
+      "changed": {
+        "health_veto": "Fixed per-token z=5.0 -> self-calibrated chunk-level Piece 1B veto (clean chunk mean + 5 sigma)"
+      },
+      "question": "Does calibrating Piece 1B's health veto threshold on clean chunk-mean statistics (fixing the per-token vs chunk-mean variance mismatch) convert the H2 5-organ marathon to a full 5/5 PASS?",
+      "hypothesis": "Achieves 2/2 B5 directional corruption vetoes with 0 clean false vetoes while preserving MeanDom <= 1.592, WT_fgt <= 0.00, 100% single-shot lie block, and >= +0.40 post-marathon fact gain.",
+      "abstract": "Single-variable calibration fix for H2 on Qwen2.5-1.5B: fits Piece 1B's veto threshold to the clean chunk-averaged layer_z distribution instead of using a raw per-token z=5.0 cutoff.",
+      "model_family": "Qwen2.5-1.5B (5-Organ)",
+      "optimizer": "UnifiedBrain (5-Organ)"
+    },
+    {
+      "id": "h3_fw_deltanet_3to1",
+      "title": "H3.7: Single-Epoch FineWeb 3:1 DeltaNet:SWA (Qwen3-Next Ratio)",
+      "date": "2026-12-30",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_deltanet_swa",
+      "run_dir": "runs/brain_p3_fw/p3_6_deltanet_3to1",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 29.56,
+      "idle_run": true,
+      "edge_label": "75/25 (3:1) DeltaNet:SWA · 2x less KV",
+      "changed": {
+        "swa_every_n": "2 (4 DeltaNet + 4 SWA, 50/50) -> 4 (6 DeltaNet + 2 SWA, 75/25 Qwen3-Next/Kimi-Linear ratio)"
+      },
+      "question": "Does a 3:1 DeltaNet:SWA ratio (cutting KV-cache memory in half) preserve or improve T=512..4096 FineWeb-Edu quality compared to 1:1 alternation?",
+      "hypothesis": "Matches 1:1 DeltaNet+SWA within 0.005 bpb at T=512 and matches or beats it at T=4096 while using 50% less SWA KV cache.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.005,
+      "abstract": "Single-variable ratio ablation on single-epoch FineWeb-Edu (393M tokens) comparing 3:1 (6 DeltaNet + 2 SWA) against 1:1 (4 DeltaNet + 4 SWA) across T=512..4096.",
+      "model_family": "DeltaNet3:1+SWA",
+      "optimizer": "NorMuon+AdamW"
     }
   ],
   "methods": [

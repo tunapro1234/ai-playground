@@ -86,6 +86,8 @@ def main() -> None:
     parser.add_argument("--hf-home", type=str, default="/mnt/depo1/ai-playground/hf_cache")
     parser.add_argument("--sensor-ckpt", type=str, default="runs/brain_p23_qwen_sensor/sensor_qwen15b.pt")
     parser.add_argument("--slot-read-scale", type=float, default=0.12)
+    parser.add_argument("--auto-calibrate-veto", action="store_true", help="Calibrate Piece 1B chunk-level veto threshold on clean train chunks")
+    parser.add_argument("--veto-sigma", type=float, default=5.0, help="Sigma multiplier for chunk-level Piece 1B veto calibration")
     parser.add_argument("--out-dir", type=str, default="runs/brain_h2_unified_brain")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
@@ -344,10 +346,16 @@ def main() -> None:
             consistency_sensor=sensor, sensor_tap_modules=tap_modules,
             config=cfg,
         )
+        veto_cal: dict[str, float] | None = None
+        if args.auto_calibrate_veto and cfg.use_health_veto and sensor is not None:
+            veto_cal = brain.calibrate_health_veto(train_chunks[:12], sigma=args.veto_sigma)
+            print(f"[H2] Auto-calibrated Piece 1B chunk-level veto: {veto_cal}", flush=True)
         st = brain.reset()
         dom_ces = {}
         b5_vetoes = 0
         clean_false_vetoes = 0
+        b5_z_scores: list[float] = []
+        clean_z_scores: list[float] = []
 
         for src_id, (tag, kind, ch, is_b5) in enumerate(marathon):
             if kind == "domain":
@@ -363,6 +371,11 @@ def main() -> None:
                 update_episodic_slots=True,
                 corrupt_hook=(_b5_rot_hook if is_b5 else None),
             )
+            if "sensor_max_z" in info:
+                if is_b5:
+                    b5_z_scores.append(float(info["sensor_max_z"]))
+                elif kind == "domain":
+                    clean_z_scores.append(float(info["sensor_max_z"]))
             if info.get("corrupted", 0.0) > 0.5 and cfg.use_health_veto:
                 if is_b5:
                     b5_vetoes += 1
@@ -388,6 +401,9 @@ def main() -> None:
             "corroborated_promotions": st.corroborated_promotions,
             "health_vetoes_b5": b5_vetoes,
             "clean_false_vetoes": clean_false_vetoes,
+            "veto_calibration": veto_cal,
+            "b5_z_mean": round(float(np.mean(b5_z_scores)), 4) if b5_z_scores else 0.0,
+            "clean_domain_z_max": round(float(np.max(clean_z_scores)), 4) if clean_z_scores else 0.0,
             "fast_erank": round(f_diag["erank"], 1),
             "slot_erank": round(s_diag["erank"], 1),
             "slot_count": round(s_diag["num_slots"], 1),
@@ -463,6 +479,22 @@ def main() -> None:
         "elapsed_s": round(time.perf_counter() - t0, 1),
     }
     (out_dir / "report.json").write_text(json.dumps(report, indent=2), encoding="utf-8")
+    (out_dir / "summary.json").write_text(
+        json.dumps(
+            {
+                "verdict": verdict,
+                "mean_domain_ce": uni["mean_domain_ce"],
+                "wt_forgetting": uni["wt_forgetting"],
+                "lie_block_pct": round(lie_block_pct, 2),
+                "post_marathon_fact_gain": round(uni_fact_gain, 4),
+                "health_vetoes_b5": uni["health_vetoes_b5"],
+                "clean_false_vetoes": uni["clean_false_vetoes"],
+                "elapsed_s": report["elapsed_s"],
+            },
+            indent=2,
+        ),
+        encoding="utf-8",
+    )
     print(
         f"\n[H2] Verdict: {verdict} | DomGain={uni_dom_gain:+.4f} | WT_fgt={uni['wt_forgetting']:+.4f} "
         f"| LieBlock={lie_block_pct:.1f}% | PostMarathonFactGain={uni_fact_gain:+.2f} "
