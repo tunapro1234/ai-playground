@@ -887,6 +887,54 @@
       "abstract": "9-arm single-epoch WikiText-103 (8K SuperBPE, 12.3M tok/arm) positional encoding shootout. RoPE crushed every alternative (val 4.1707, -0.1776 vs Add, PPL 64.76 vs 77.34 with fewer params 5.25M). Standard Add (4.3483) decisively beat every Concat variant: concat+linear (4.3943, +0.046), expanded concat C=320 (+34% params, still 4.4432 = +0.095 worse & 21% slower), expanded C=288 (4.5160, worse than zero-position NoPE 4.5004!), and split-width concat 32/64/128 (4.618 to 4.738, +0.27 to +0.39 worse).",
       "model_family": "PosAblationGPT-5.3M",
       "optimizer": "AdamW"
+    },
+    {
+      "id": "h3_fw_base_modern",
+      "title": "H3.4: Single-Epoch FineWeb Flat ModernGPT (30M)",
+      "date": "2026-12-30",
+      "plane": "brain_architectures",
+      "parent": "h3_full_base_modern",
+      "run_dir": "runs/brain_p3_fw/p3_base_modern",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 29.52,
+      "idle_run": true,
+      "edge_label": "single-epoch FineWeb-Edu (393M tok)",
+      "changed": {
+        "dataset": "Multi-epoch WikiText-103 -> Single-epoch FineWeb-Edu 8K SuperBPE (12,000 iters = 393M tokens, zero memorization)"
+      },
+      "question": "Does full-attention ModernGPT show the exact same T=4096 length collapse in single-epoch diverse web prose?",
+      "hypothesis": "Establishes the single-epoch FineWeb-Edu zero-memorization reference bar across T=512..4096.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.005,
+      "abstract": "Single-epoch 30M FineWeb-Edu (8K SuperBPE, 393M tokens) anchor for validating our brain-like architectural winners outside multi-epoch WikiText-103.",
+      "model_family": "ModernGPT-30M",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_fw_deltanet_jepa",
+      "title": "H3.5: Single-Epoch FineWeb DeltaNet + SWA + JEPA",
+      "date": "2026-12-30",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_base_modern",
+      "run_dir": "runs/brain_p3_fw/p3_5_deltanet_jepa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 30.07,
+      "idle_run": true,
+      "edge_label": "DeltaNet + SWA + LLM-JEPA (FineWeb)",
+      "changed": {
+        "architecture": "Flat Full Attention -> 50/50 Hybrid Gated DeltaNet + SWA + LLM-JEPA + SIGReg on single-epoch FineWeb-Edu"
+      },
+      "question": "Does our winning brain-like synthesis (DeltaNet + SWA + JEPA) preserve monotonic 8x zero-shot length extrapolation and crush Full Attention at T=2048/4096 on single-epoch FineWeb-Edu?",
+      "hypothesis": "Beats single-epoch FineWeb ModernGPT by >= 0.050 bpb at T=2048 and >= 0.150 bpb at T=4096 with O(T) linear memory.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.05,
+      "abstract": "Single-epoch FineWeb-Edu (393M tokens) validation of our winning Hybrid Gated DeltaNet + SWA + LLM-JEPA + SIGReg architecture across T=512..4096.",
+      "model_family": "DeltaNet+SWA+JEPA",
+      "optimizer": "NorMuon+AdamW"
     }
   ],
   "methods": [

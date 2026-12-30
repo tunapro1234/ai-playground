@@ -44,8 +44,8 @@ DATA_DIR = Path("data/wikitext103_superbpe8k")
 TOK_META = DATA_DIR / "meta.pkl"
 
 
-def _load_bpb_factor() -> tuple[float, int]:
-    with TOK_META.open("rb") as f:
+def _load_bpb_factor(data_dir: Path = DATA_DIR) -> tuple[float, int]:
+    with (data_dir / "meta.pkl").open("rb") as f:
         meta = pickle.load(f)
     bpt = float(meta["bytes_per_token"])
     vocab_size = int(meta["vocab_size"])
@@ -89,9 +89,12 @@ def eval_val_bpb_at_length(
 
 
 @torch.no_grad()
-def eval_entity_key_collision(model: ModernGPT, device: torch.device) -> dict[str, float]:
+def eval_entity_key_collision(model: ModernGPT, device: torch.device, data_dir: Path = DATA_DIR) -> dict[str, float]:
     """Measure mid-layer cross-entity key cosine collision & activation eRank on identical syntax."""
-    tok = CustomBPETokenizer.load(DATA_DIR / "tokenizer.json")
+    tok_path = data_dir / "tokenizer.json"
+    if not tok_path.exists():
+        tok_path = DATA_DIR / "tokenizer.json"
+    tok = CustomBPETokenizer.load(tok_path)
     entities = ["Alden", "Bram", "Corin", "Daria", "Elowen", "Fintan", "Garrick", "Helena"]
     prompts = [f"According to municipal records, {e} specializes in crafting" for e in entities]
     model.eval()
@@ -157,16 +160,16 @@ def build_variant_config(variant: str, vocab_size: int) -> ModernGPTConfig:
     raise ValueError(f"Unknown variant: {variant}")
 
 
-def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.device, resume_from: str | None = None) -> dict[str, Any]:
-    bpt, vocab_size = _load_bpb_factor()
+def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.device, resume_from: str | None = None, data_dir: Path = DATA_DIR) -> dict[str, Any]:
+    bpt, vocab_size = _load_bpb_factor(data_dir)
     out_dir = out_root / variant
     out_dir.mkdir(parents=True, exist_ok=True)
     cfg = build_variant_config(variant, vocab_size)
     model = ModernGPT(cfg, verbose=True).to(device)
     n_params = model.get_num_params()
 
-    print(f"\n================ P3 MICRO-SCREEN: {variant} ({n_params/1e6:.2f}M params) ================", flush=True)
-    loader = MemmapLoader(data_dir=DATA_DIR, block_size=512, batch_size=16, device=str(device))
+    print(f"\n================ P3 MICRO-SCREEN: {variant} ({n_params/1e6:.2f}M params, {data_dir.name}) ================", flush=True)
+    loader = MemmapLoader(data_dir=data_dir, block_size=512, batch_size=16, device=str(device))
     opt_builder = NorMuonAdamWBuilder(
         muon_lr=0.015,
         adam_lr=2.5e-3,
@@ -180,7 +183,7 @@ def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.devi
     )
     train_cfg = TrainConfig(
         out_dir=str(out_dir),
-        dataset="wikitext103_superbpe8k",
+        dataset=data_dir.name,
         eval_interval=500,
         eval_iters=40,
         log_interval=100,
@@ -211,12 +214,12 @@ def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.devi
     elapsed = time.perf_counter() - t0
 
     # Post-training capability probes!
-    val_mm = np.memmap(DATA_DIR / "val.bin", dtype=np.uint16, mode="r")
+    val_mm = np.memmap(data_dir / "val.bin", dtype=np.uint16, mode="r")
     bpb_512 = eval_val_bpb_at_length(model, val_mm, 512, bpt, device, n_chunks=24)
     bpb_1024 = eval_val_bpb_at_length(model, val_mm, 1024, bpt, device, n_chunks=12)
     bpb_2048 = eval_val_bpb_at_length(model, val_mm, 2048, bpt, device, n_chunks=8)
     bpb_4096 = eval_val_bpb_at_length(model, val_mm, 4096, bpt, device, n_chunks=4)
-    ent_diag = eval_entity_key_collision(model, device)
+    ent_diag = eval_entity_key_collision(model, device, data_dir=data_dir)
 
     extra: dict[str, Any] = {
         "bpb_t512": round(bpb_512, 4),
@@ -255,6 +258,7 @@ def main() -> None:
     )
     parser.add_argument("--max-iters", type=int, default=2500)
     parser.add_argument("--out-root", type=str, default="runs/brain_p3_micro")
+    parser.add_argument("--data-dir", type=str, default=str(DATA_DIR))
     parser.add_argument("--resume", type=str, default=None)
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
@@ -262,6 +266,7 @@ def main() -> None:
     out_root = Path(args.out_root)
     out_root.mkdir(parents=True, exist_ok=True)
     device = torch.device(args.device)
+    data_dir = Path(args.data_dir)
 
     variants = (
         ["p3_base_modern", "p3_1_looped", "p3_2_deltanet_swa", "p3_3_jepa_sigreg", "p3_4_cortical_topk"]
@@ -270,7 +275,7 @@ def main() -> None:
     )
     results = {}
     for v in variants:
-        results[v] = run_variant(v, out_root, args.max_iters, device, resume_from=args.resume)
+        results[v] = run_variant(v, out_root, args.max_iters, device, resume_from=args.resume, data_dir=data_dir)
         if device.type == "cuda":
             torch.cuda.empty_cache()
 
