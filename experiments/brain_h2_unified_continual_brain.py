@@ -88,6 +88,7 @@ def main() -> None:
     parser.add_argument("--slot-read-scale", type=float, default=0.12)
     parser.add_argument("--auto-calibrate-veto", action="store_true", help="Calibrate Piece 1B chunk-level veto threshold on clean train chunks")
     parser.add_argument("--veto-sigma", type=float, default=5.0, help="Sigma multiplier for chunk-level Piece 1B veto calibration")
+    parser.add_argument("--veto-min-thresh", type=float, default=0.0, help="Minimum physical z-unit discrepancy floor for Piece 1B health veto")
     parser.add_argument("--veto-mode", type=str, default="max", choices=["max", "contrast"], help="Piece 1B aggregation: global max vs layer-contrast (max - median)")
     parser.add_argument("--out-dir", type=str, default="runs/brain_h2_unified_brain")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
@@ -349,7 +350,9 @@ def main() -> None:
         )
         veto_cal: dict[str, float] | None = None
         if args.auto_calibrate_veto and cfg.use_health_veto and sensor is not None:
-            veto_cal = brain.calibrate_health_veto(train_chunks[:12], sigma=args.veto_sigma)
+            veto_cal = brain.calibrate_health_veto(
+                train_chunks[:12], sigma=args.veto_sigma, min_threshold=args.veto_min_thresh
+            )
             print(f"[H2] Auto-calibrated Piece 1B chunk-level veto: {veto_cal}", flush=True)
         st = brain.reset()
         dom_ces = {}

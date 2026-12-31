@@ -246,6 +246,7 @@ class UnifiedContinualBrain:
         sigma: float | None = None,
         min_std: float = 0.05,
         headroom_ratio: float = 1.25,
+        min_threshold: float = 0.0,
     ) -> dict[str, float]:
         """Calibrate chunk-level Piece 1B veto threshold directly on clean chunk statistics.
 
@@ -260,7 +261,7 @@ class UnifiedContinualBrain:
         c_mean = float(np.mean(scores))
         c_std = float(np.std(scores))
         c_max = float(np.max(scores))
-        thresh = max(c_max * headroom_ratio + 0.15, c_mean + sig * max(c_std, min_std))
+        thresh = max(float(min_threshold), c_max * headroom_ratio + 0.15, c_mean + sig * max(c_std, min_std))
         self.config.health_veto_z_thresh = float(thresh)
         return {
             "threshold": round(float(thresh), 4),

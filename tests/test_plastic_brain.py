@@ -611,8 +611,9 @@ class TestHookedFastMemoryAndEpisodicSlots(unittest.TestCase):
         ev = brain.eval_chunk(chunks[1], st)
         self.assertTrue(math.isfinite(ev["ce"]))
 
-        # Chunk-level health veto calibration updates threshold above clean chunk max (both max & contrast modes)
-        cal = brain.calibrate_health_veto(chunks[:3], sigma=5.0)
+        # Chunk-level health veto calibration updates threshold above clean chunk max & respects min_threshold
+        cal = brain.calibrate_health_veto(chunks[:3], sigma=5.0, min_threshold=1.0)
+        self.assertGreaterEqual(cal["threshold"], 1.0)
         self.assertGreater(cal["threshold"], cal["clean_max"])
         self.assertAlmostEqual(brain.config.health_veto_z_thresh, cal["threshold"], places=4)
         brain.config.health_veto_mode = "contrast"
@@ -620,34 +621,33 @@ class TestHookedFastMemoryAndEpisodicSlots(unittest.TestCase):
         self.assertIn("sensor_contrast_z", h_con)
         self.assertAlmostEqual(h_con["sensor_max_z"], h_con["sensor_contrast_z"], places=5)
 
-    def test_modern_gpt_deltanet_3to1_ratio(self) -> None:
+    def test_modern_gpt_deltanet_3to1_and_attnres(self) -> None:
         from ai_playground.models.modern_gpt import ModernGPT, ModernGPTConfig
 
-        cfg = ModernGPTConfig(
-            vocab_size=64,
-            block_size=32,
-            n_layer=8,
-            n_head=4,
-            n_embd=64,
-            mlp_hidden=128,
-            hybrid_deltanet=True,
-            swa_window=16,
-            swa_every_n=4,
-            deltanet_chunk_size=8,
-            residual_mode="standard",
-            use_flash=False,
-            use_fused_linear_ce=False,
-        )
-        m = ModernGPT(cfg, verbose=False)
-        n_dn = sum(1 for b in m.blocks if b.is_deltanet)
-        n_swa = sum(1 for b in m.blocks if not b.is_deltanet)
-        self.assertEqual(n_dn, 6)
-        self.assertEqual(n_swa, 2)
-        x = torch.randint(0, 64, (2, 16))
-        y = torch.randint(0, 64, (2, 16))
-        logits, loss = m(x, y)
-        self.assertEqual(tuple(logits.shape), (2, 16, 64))
-        self.assertTrue(math.isfinite(float(loss.item())))
+        for swa_every, res_mode, exp_dn, exp_swa in ((4, "standard", 6, 2), (2, "attn_res", 4, 4)):
+            cfg = ModernGPTConfig(
+                vocab_size=64,
+                block_size=32,
+                n_layer=8,
+                n_head=4,
+                n_embd=64,
+                mlp_hidden=128,
+                hybrid_deltanet=True,
+                swa_window=16,
+                swa_every_n=swa_every,
+                deltanet_chunk_size=8,
+                residual_mode=res_mode,
+                use_flash=False,
+                use_fused_linear_ce=False,
+            )
+            m = ModernGPT(cfg, verbose=False)
+            self.assertEqual(sum(1 for b in m.blocks if b.is_deltanet), exp_dn)
+            self.assertEqual(sum(1 for b in m.blocks if not b.is_deltanet), exp_swa)
+            x = torch.randint(0, 64, (2, 16))
+            y = torch.randint(0, 64, (2, 16))
+            logits, loss = m(x, y)
+            self.assertEqual(tuple(logits.shape), (2, 16, 64))
+            self.assertTrue(math.isfinite(float(loss.item())))
 
 
 if __name__ == "__main__":
