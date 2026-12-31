@@ -70,6 +70,7 @@ class UnifiedBrainConfig:
     # Dual Health Monitor (Piece 1B internal sensor veto threshold in calibrated z-units)
     health_veto_z_thresh: float = 5.0
     health_veto_sigma: float = 5.0
+    health_veto_mode: str = "max"       # "max" (global max layer_z) | "contrast" (max - median layer_z)
     seed: int = 1337
 
 
@@ -223,11 +224,16 @@ class UnifiedContinualBrain:
             if self.sensor is None or not taps:
                 return {"sensor_max_z": 0.0, "output_entropy": out_ent, "corrupted": 0.0}
             cons = self.sensor({k: v.float() for k, v in taps.items()})
-            max_z = float(max(v.mean().item() for v in cons["layer_z"].values()))
+            layer_means = [float(v.mean().item()) for v in cons["layer_z"].values()]
+            max_z = float(max(layer_means))
+            contrast_z = float(max_z - float(np.median(layer_means))) if len(layer_means) >= 2 else max_z
+            score_z = contrast_z if self.config.health_veto_mode == "contrast" else max_z
             return {
-                "sensor_max_z": max_z,
+                "sensor_max_z": score_z,
+                "sensor_raw_max_z": max_z,
+                "sensor_contrast_z": contrast_z,
                 "output_entropy": out_ent,
-                "corrupted": float(max_z > self.config.health_veto_z_thresh),
+                "corrupted": float(score_z > self.config.health_veto_z_thresh),
             }
         finally:
             for h in handles:

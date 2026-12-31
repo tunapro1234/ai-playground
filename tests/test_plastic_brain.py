@@ -611,10 +611,14 @@ class TestHookedFastMemoryAndEpisodicSlots(unittest.TestCase):
         ev = brain.eval_chunk(chunks[1], st)
         self.assertTrue(math.isfinite(ev["ce"]))
 
-        # Chunk-level health veto calibration updates threshold above clean chunk max
+        # Chunk-level health veto calibration updates threshold above clean chunk max (both max & contrast modes)
         cal = brain.calibrate_health_veto(chunks[:3], sigma=5.0)
         self.assertGreater(cal["threshold"], cal["clean_max"])
         self.assertAlmostEqual(brain.config.health_veto_z_thresh, cal["threshold"], places=4)
+        brain.config.health_veto_mode = "contrast"
+        h_con = brain.check_internal_health(chunks[0])
+        self.assertIn("sensor_contrast_z", h_con)
+        self.assertAlmostEqual(h_con["sensor_max_z"], h_con["sensor_contrast_z"], places=5)
 
     def test_modern_gpt_deltanet_3to1_ratio(self) -> None:
         from ai_playground.models.modern_gpt import ModernGPT, ModernGPTConfig

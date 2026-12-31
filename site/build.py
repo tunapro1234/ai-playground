@@ -207,11 +207,10 @@ def load_experiments(reg: dict[str, Any]) -> tuple[list[dict[str, Any]], dict[st
                 "total_sec": total_sec,
                 "tok_s": tok_s,
                 "peak_vram_mb": summary.get("peak_vram_mb") if summary else None,
-                "gpu_name": summary.get("gpu_name") if summary else "NVIDIA GeForce RTX 3060",
+                "gpu_name": (summary.get("gpu_name") if summary else None) or "NVIDIA GeForce RTX 3060",
                 "params_total": (
-                    summary.get("num_params_total")
-                    if summary
-                    else int(entry.get("target_params_m", 0) * 1e6)
+                    (summary.get("num_params_total") if summary else None)
+                    or int(entry.get("target_params_m", 0) * 1e6)
                 ),
                 "is_live": is_live,
                 "finished": (summary is not None and (latest_iter >= target_iters or target_iters == 0)) or (summary is None and has_report_finish),
@@ -921,6 +920,7 @@ def build_experiments_list(all_exps: list[dict[str, Any]]) -> str:
         db_str = f"{db_val:+.4f}" if db_val is not None else esc(e.get("headline_delta") or "-")
         db_cls = "n up" if (db_val is not None and db_val < 0) else "n"
         tok_s_str = f"{e['tok_s']:,.0f}" if e["tok_s"] else "-"
+        params_str = f"{e['params_total'] / 1e6:.2f}M" if e["params_total"] else "-"
         rows_html.append(
             f'<tr data-plane="{esc(e["plane"])}" data-verdict="{esc(e["verdict"])}" data-text="{esc(text_blob)}">'
             f'<td data-v="{esc(e["date"])}">{esc(e["date"])}</td>'
@@ -928,7 +928,7 @@ def build_experiments_list(all_exps: list[dict[str, Any]]) -> str:
             f"<td>{esc(e['plane'])}</td>"
             f"<td>{esc(e['model_family'])}</td>"
             f"<td>{esc(e['optimizer'])}</td>"
-            f'<td class="n" data-v="{e["params_total"] or ""}">{e["params_total"] / 1e6:.2f}M</td>'
+            f'<td class="n" data-v="{e["params_total"] or ""}">{params_str}</td>'
             f'<td class="n" data-v="{e["latest_tokens"] or ""}">{fmt_tokens(e["latest_tokens"])}</td>'
             f'<td class="n" data-v="{e["best_bpb"] if e["best_bpb"] is not None else ""}">{bpb_cell}</td>'
             f'<td class="{db_cls}" data-v="{db_val if db_val is not None else ""}">{db_str}</td>'

@@ -88,6 +88,7 @@ def main() -> None:
     parser.add_argument("--slot-read-scale", type=float, default=0.12)
     parser.add_argument("--auto-calibrate-veto", action="store_true", help="Calibrate Piece 1B chunk-level veto threshold on clean train chunks")
     parser.add_argument("--veto-sigma", type=float, default=5.0, help="Sigma multiplier for chunk-level Piece 1B veto calibration")
+    parser.add_argument("--veto-mode", type=str, default="max", choices=["max", "contrast"], help="Piece 1B aggregation: global max vs layer-contrast (max - median)")
     parser.add_argument("--out-dir", type=str, default="runs/brain_h2_unified_brain")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
@@ -419,7 +420,13 @@ def main() -> None:
         ),
         (
             "unified_continual_brain_full",
-            UnifiedBrainConfig(use_corroboration=True, use_sleep_cls=True, use_shrink_perturb=True, use_health_veto=True),
+            UnifiedBrainConfig(
+                use_corroboration=True,
+                use_sleep_cls=True,
+                use_shrink_perturb=True,
+                use_health_veto=True,
+                health_veto_mode=args.veto_mode,
+            ),
         ),
     ]
 
