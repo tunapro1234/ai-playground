@@ -166,6 +166,18 @@ def build_variant_config(variant: str, vocab_size: int) -> ModernGPTConfig:
     if variant == "p3_8_deltanet_swa256":
         base.update(hybrid_deltanet=True, swa_window=256, swa_every_n=2, deltanet_chunk_size=32, residual_mode="standard")
         return ModernGPTConfig(**base)
+    if variant == "p3_9_deltanet_swa256_jepa":
+        base.update(
+            hybrid_deltanet=True,
+            swa_window=256,
+            swa_every_n=2,
+            deltanet_chunk_size=32,
+            residual_mode="standard",
+            jepa_weight=0.10,
+            jepa_horizon=4,
+            sigreg_weight=0.05,
+        )
+        return ModernGPTConfig(**base)
     raise ValueError(f"Unknown variant: {variant}")
 
 
@@ -263,7 +275,7 @@ def main() -> None:
         "--variant",
         type=str,
         default="all",
-        choices=["all", "p3_base_modern", "p3_1_looped", "p3_2_deltanet_swa", "p3_3_jepa_sigreg", "p3_4_cortical_topk", "p3_5_deltanet_jepa", "p3_6_deltanet_3to1", "p3_7_deltanet_attnres", "p3_8_deltanet_swa256"],
+        choices=["all", "p3_base_modern", "p3_1_looped", "p3_2_deltanet_swa", "p3_3_jepa_sigreg", "p3_4_cortical_topk", "p3_5_deltanet_jepa", "p3_6_deltanet_3to1", "p3_7_deltanet_attnres", "p3_8_deltanet_swa256", "p3_9_deltanet_swa256_jepa"],
     )
     parser.add_argument("--max-iters", type=int, default=2500)
     parser.add_argument("--out-root", type=str, default="runs/brain_p3_micro")

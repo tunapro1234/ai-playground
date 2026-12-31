@@ -1109,6 +1109,9 @@
       "target_params_m": 29.55,
       "idle_run": true,
       "edge_label": "+ Kimi Block AttnRes across depth",
+      "custom_verdict": "refuted",
+      "headline_metric": "val 3.5114 (+0.0087 vs H3.5) · 1.1482 @4096",
+      "headline_delta": "Standard Pre-RMSNorm beats AttnRes at all 4 lengths",
       "changed": {
         "residual_mode": "standard -> attn_res (Kimi Block Attention Residuals) on top of 50/50 Gated DeltaNet + SWA"
       },
@@ -1116,7 +1119,7 @@
       "hypothesis": "Improves T=512 bpb by >= 0.004 over H3.5 (1.1633 -> <= 1.159) while preserving T=4096 bpb <= 1.148.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.004,
-      "abstract": "Single-variable depth-routing upgrade adding Kimi Block Attention Residuals (attn_res) onto our winning 50/50 Gated DeltaNet + SWA backbone on single-epoch FineWeb-Edu (393M unseen tokens).",
+      "abstract": "REFUTED on single-epoch FineWeb-Edu (393M unseen tokens): adding Kimi Block AttnRes onto 8-layer 50/50 Gated DeltaNet + SWA regressed every context length (val 3.5114 vs 3.5027, +0.0087; bpb 1.1666 -> 1.1546 -> 1.1503 -> 1.1482 vs H3.5's 1.1633 -> 1.1523 -> 1.1471 -> 1.1447) and ran 9% slower (28.3k vs 25.9k sec). Standard Pre-RMSNorm residuals strictly dominate AttnRes on DeltaNet+SWA.",
       "model_family": "DeltaNet+SWA+AttnRes",
       "optimizer": "NorMuon+AdamW"
     },
@@ -1142,6 +1145,30 @@
       "hypothesis_min_change": 0.004,
       "abstract": "Single-variable local-receptive-field ablation on single-epoch FineWeb-Edu (393M unseen tokens) comparing SWA(256) vs SWA(128) inside 50/50 Gated DeltaNet + SWA across T=512..4096.",
       "model_family": "DeltaNet+SWA256",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_fw_deltanet_swa256_jepa",
+      "title": "H3.11: Single-Epoch FineWeb DeltaNet + SWA(256) + LLM-JEPA",
+      "date": "2026-12-31",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_deltanet_swa256",
+      "run_dir": "runs/brain_p3_fw/p3_9_deltanet_swa256_jepa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 30.07,
+      "idle_run": true,
+      "edge_label": "+ LLM-JEPA + SIGReg on SWA(256) hybrid",
+      "changed": {
+        "aux_loss": "NTP-only -> NTP + 4-step latent LLM-JEPA + SIGReg on single-epoch FineWeb-Edu DeltaNet + SWA(256)"
+      },
+      "question": "On zero-repetition single-epoch FineWeb-Edu (where JEPA+SIGReg passed with -0.0062 bpb), does adding JEPA+SIGReg to our widened DeltaNet+SWA(256) backbone stack additively for best-in-class T=512 AND T=4096?",
+      "hypothesis": "Improves T=512 bpb by >= 0.004 over H3.10 DeltaNet+SWA(256) while preserving monotonic 8x length extrapolation at T=4096.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.004,
+      "abstract": "Single-variable single-epoch FineWeb-Edu synthesis testing whether LLM-JEPA + SIGReg (proven on unseen FineWeb prose in H3.6) stacks cleanly onto widened DeltaNet + SWA(256).",
+      "model_family": "DeltaNet+SWA256+JEPA",
       "optimizer": "NorMuon+AdamW"
     }
   ],

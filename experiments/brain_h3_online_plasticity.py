@@ -179,7 +179,7 @@ def evaluate_backbone(
         "blocks.3.attn.c_proj": model.blocks[3].attn.c_proj,
         "blocks.4.attn.c_proj": model.blocks[4].attn.c_proj,
     }
-    slot_targets = {"blocks.4": model.blocks[4], "blocks.5": model.blocks[5]}
+    slot_targets = {"blocks.4.mlp": model.blocks[4].mlp, "blocks.5.mlp": model.blocks[5].mlp}
     specs = {n: (m.in_features, m.out_features) for n, m in dual_targets.items()}
 
     fm = HookedDeltaRuleFastMemory(
@@ -364,6 +364,7 @@ def main() -> None:
         ("H3.6_ModernGPT_JEPA", Path(args.ckpt_root) / "p3_3_jepa_sigreg" / "ckpt.pt"),
         ("H3.7_DeltaNet_SWA_3to1", Path(args.ckpt_root) / "p3_6_deltanet_3to1" / "ckpt.pt"),
         ("H3.9_DeltaNet_AttnRes", Path(args.ckpt_root) / "p3_7_deltanet_attnres" / "ckpt.pt"),
+        ("H3.10_DeltaNet_SWA256", Path(args.ckpt_root) / "p3_8_deltanet_swa256" / "ckpt.pt"),
     ]
 
     print("\n================ H3.8: CROSS-ARCHITECTURE ONLINE PLASTICITY SHOOTOUT ================", flush=True)
