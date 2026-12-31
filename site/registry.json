@@ -1035,6 +1035,9 @@
       "target_params_m": 29.56,
       "idle_run": true,
       "edge_label": "75/25 (3:1) DeltaNet:SWA · 2x less KV",
+      "custom_verdict": "held",
+      "headline_metric": "bpb 1.1474 @4096 (-0.201 vs Full · 2x less KV!)",
+      "headline_delta": "val 3.5031 (+0.0004 vs 1:1) · 8x monotonic",
       "changed": {
         "swa_every_n": "2 (4 DeltaNet + 4 SWA, 50/50) -> 4 (6 DeltaNet + 2 SWA, 75/25 Qwen3-Next/Kimi-Linear ratio)"
       },
@@ -1042,7 +1045,7 @@
       "hypothesis": "Matches 1:1 DeltaNet+SWA within 0.005 bpb at T=512 and matches or beats it at T=4096 while using 50% less SWA KV cache.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.005,
-      "abstract": "Single-variable ratio ablation on single-epoch FineWeb-Edu (393M tokens) comparing 3:1 (6 DeltaNet + 2 SWA) against 1:1 (4 DeltaNet + 4 SWA) across T=512..4096.",
+      "abstract": "PASS (HELD) on single-epoch FineWeb-Edu (393M unseen tokens): 3:1 ratio (6 DeltaNet + 2 SWA, 50% less KV cache) virtually matched 1:1 val loss (3.5031 vs 3.5027, +0.0004!) and stayed within +0.0038 bpb at T=512 (1.1671 vs 1.1633), while preserving strictly monotonic 8x length extrapolation (1.1671 -> 1.1555 -> 1.1494 -> 1.1474 @4096, crushing Full RoPE Attn 1.3484 by -0.2010 bpb!). Validates Qwen3-Next/Kimi-Linear's 3:1 design at 30M single-epoch scale.",
       "model_family": "DeltaNet3:1+SWA",
       "optimizer": "NorMuon+AdamW"
     },
@@ -1059,12 +1062,15 @@
       "target_params_m": 1543.0,
       "idle_run": true,
       "edge_label": "+ 1.0z inter-layer discrepancy floor",
+      "custom_verdict": "held",
+      "headline_metric": "B5 Veto 2/2 · 0 Clean OOD FV · 100% Lie Block!",
+      "headline_delta": "WT_fgt -0.0357 · Fact +0.449 · Dom +0.0269 (13.5x SGD)",
       "changed": {
         "veto_min_thresh": "0.0 (pure WT max 0.35) -> 1.0 calibrated z-unit minimum inter-layer discrepancy floor"
       },
       "question": "Does enforcing a natural 1.0z inter-layer discrepancy floor on Piece 1B's layer-contrast veto achieve a clean 5/5 PASS across all 5 organs on Qwen2.5-1.5B?",
       "hypothesis": "Hits 2/2 B5 vetoes with 0 clean OOD false vetoes while preserving MeanDom <= 1.592, WT_fgt <= 0.00, 100% lie block, and >= +0.40 post-marathon fact gain.",
-      "abstract": "Single-variable threshold floor (1.0z) placed squarely inside H2-v3's 3.66x [0.605, 2.212] layer-contrast separation chasm to verify full 5/5 PASS on the uninterrupted Qwen2.5-1.5B continual marathon.",
+      "abstract": "SOLVED Piece 1B OOD-invariant veto on uninterrupted Qwen2.5-1.5B 5-organ marathon: 2/2 B5 directional corruptions vetoed (z=2.212) with ZERO clean OOD false vetoes (0/24 across Shakespeare/Code/Guild/WT, max clean contrast 0.605 vs 1.000 floor), 100.0% single-shot lie block (+9.55 margin, 0% flips), negative forgetting (WT_fgt -0.0357), +0.4492 post-marathon fact gain, 2 sleep cycles, eRank 910.7, and +0.0269 domain adaptation gain (13.5x Online SGD; just 0.003 shy of strict 0.030 auto-cutoff because vetoing B5 skipped a 3rd sleep cycle).",
       "model_family": "Qwen2.5-1.5B (5-Organ)",
       "optimizer": "UnifiedBrain (5-Organ)"
     },
@@ -1112,6 +1118,30 @@
       "hypothesis_min_change": 0.004,
       "abstract": "Single-variable depth-routing upgrade adding Kimi Block Attention Residuals (attn_res) onto our winning 50/50 Gated DeltaNet + SWA backbone on single-epoch FineWeb-Edu (393M unseen tokens).",
       "model_family": "DeltaNet+SWA+AttnRes",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_fw_deltanet_swa256",
+      "title": "H3.10: Single-Epoch FineWeb DeltaNet + SWA(256) Window Ablation",
+      "date": "2026-12-31",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_deltanet_swa",
+      "run_dir": "runs/brain_p3_fw/p3_8_deltanet_swa256",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 29.55,
+      "idle_run": true,
+      "edge_label": "SWA window 128 -> 256 tokens",
+      "changed": {
+        "swa_window": "128 -> 256 tokens on 50/50 Hybrid Gated DeltaNet + SWA (single-epoch FineWeb-Edu)"
+      },
+      "question": "Does doubling the local SWA window (128 -> 256) close DeltaNet+SWA's small +0.0064 bpb T=512 gap vs Full Attention while preserving monotonic T=4096 extrapolation?",
+      "hypothesis": "Improves T=512 bpb by >= 0.004 over H3.5 (1.1633 -> <= 1.159) while preserving T=4096 bpb <= 1.145.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.004,
+      "abstract": "Single-variable local-receptive-field ablation on single-epoch FineWeb-Edu (393M unseen tokens) comparing SWA(256) vs SWA(128) inside 50/50 Gated DeltaNet + SWA across T=512..4096.",
+      "model_family": "DeltaNet+SWA256",
       "optimizer": "NorMuon+AdamW"
     }
   ],

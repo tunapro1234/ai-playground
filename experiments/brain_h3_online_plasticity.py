@@ -63,7 +63,7 @@ ENTITY_FACTS = [
 
 def _load_model_from_ckpt(ckpt_path: Path, device: torch.device) -> tuple[ModernGPT, int]:
     ckpt = torch.load(ckpt_path, map_location="cpu", weights_only=False)
-    raw_cfg = ckpt["model_config"]
+    raw_cfg = ckpt.get("model_args", ckpt.get("model_config"))
     valid_fields = set(ModernGPTConfig.__dataclass_fields__.keys())
     clean_cfg = {k: v for k, v in raw_cfg.items() if k in valid_fields}
     cfg = ModernGPTConfig(**clean_cfg)
@@ -363,6 +363,7 @@ def main() -> None:
         ("H3.5_DeltaNet_SWA_1to1", Path(args.ckpt_root) / "p3_2_deltanet_swa" / "ckpt.pt"),
         ("H3.6_ModernGPT_JEPA", Path(args.ckpt_root) / "p3_3_jepa_sigreg" / "ckpt.pt"),
         ("H3.7_DeltaNet_SWA_3to1", Path(args.ckpt_root) / "p3_6_deltanet_3to1" / "ckpt.pt"),
+        ("H3.9_DeltaNet_AttnRes", Path(args.ckpt_root) / "p3_7_deltanet_attnres" / "ckpt.pt"),
     ]
 
     print("\n================ H3.8: CROSS-ARCHITECTURE ONLINE PLASTICITY SHOOTOUT ================", flush=True)
