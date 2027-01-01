@@ -1087,12 +1087,15 @@
       "target_params_m": 29.55,
       "idle_run": true,
       "edge_label": "Architecture x Continual Plasticity bridge",
+      "custom_verdict": "held",
+      "headline_metric": "DeltaNet cuts forgetting 3x-5.7x (0.0094 vs 0.0537!)",
+      "headline_delta": "H3.7 best OOD (+0.253) · H3.11 lowest fgt (0.0094) · AttnRes fragile",
       "changed": {
-        "backbone": "Compare all 4 matched 30M FineWeb-Edu backbones (ModernGPT, DeltaNet+SWA 1:1, JEPA+SIGReg, DeltaNet+SWA 3:1) under identical online plasticity marathon"
+        "backbone": "Compare all 7 matched 30M FineWeb-Edu backbones (ModernGPT, DeltaNet+SWA 1:1/3:1/SWA256, JEPA, AttnRes) under identical online plasticity marathon"
       },
       "question": "Does pretraining with native online fast-weight recurrence (Gated DeltaNet) or latent predictive regularization (LLM-JEPA+SIGReg) improve downstream online continual plasticity and reduce forgetting?",
       "hypothesis": "At least one brain-like backbone (DeltaNet+SWA or JEPA+SIGReg) achieves higher OOD adaptation gain or lower FineWeb holdout forgetting than flat ModernGPT under identical AlphaEdit + Entity-Trace plasticity.",
-      "abstract": "Controlled bridge benchmark evaluating all four matched single-epoch 30M FineWeb-Edu checkpoints under an identical zero-reset continual marathon (Shakespeare + Code + WikiText + Entity Facts + Noisy-TV storms).",
+      "abstract": "BREAKTHROUGH PASS across all 7 matched 30M FineWeb-Edu backbones (zero resets, Shakespeare+Code+WikiText+Facts+Noisy-TV): every standard-residual Gated DeltaNet+SWA model cut catastrophic forgetting 3.1x-5.7x vs Full Attention (FW_fgt: H3.11 0.0094, H3.10 0.0128, H3.7 0.0132, H3.5 0.0174 vs ModernGPT 0.0537 and ModernGPT+JEPA 0.0654!), with H3.7 winning OOD adaptation (+0.2531 vs +0.1972) and H3.11 holding lowest post-marathon holdout (3.4932) & zero-shot OOD (2.3254). Crucial negative discovery: Kimi AttnRes (H3.9) proved fragile to online plasticity (OODGain +0.0116, FW_fgt 0.0990 = 7.7x worse) because editing middle layers perturbs learned cross-depth routing. Full Attn retained the highest episodic fact readout (+1.376 vs H3.10 +1.053).",
       "model_family": "4x 30M FineWeb Backbones",
       "optimizer": "AlphaEdit + EntityTrace"
     },
@@ -1163,6 +1166,9 @@
       "target_params_m": 30.07,
       "idle_run": true,
       "edge_label": "+ LLM-JEPA + SIGReg on SWA(256) hybrid",
+      "custom_verdict": "held",
+      "headline_metric": "bpb 1.1530 @512 · 1.1311 @4096 (-0.217 vs Full!)",
+      "headline_delta": "Beats Full Attn @512 AND @4096 · 0% inf overhead!",
       "changed": {
         "aux_loss": "NTP-only -> NTP + 4-step latent LLM-JEPA + SIGReg on single-epoch FineWeb-Edu DeltaNet + SWA(256)"
       },
@@ -1170,7 +1176,7 @@
       "hypothesis": "Improves T=512 bpb by >= 0.004 over H3.10 DeltaNet+SWA(256) while preserving monotonic 8x length extrapolation at T=4096.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.004,
-      "abstract": "Single-variable single-epoch FineWeb-Edu synthesis testing whether LLM-JEPA + SIGReg (proven on unseen FineWeb prose in H3.6) stacks cleanly onto widened DeltaNet + SWA(256).",
+      "abstract": "GRAND-SLAM PASS & NEW ALL-TIME CHAMPION on single-epoch FineWeb-Edu (393M unseen tokens): LLM-JEPA+SIGReg stacked additively onto DeltaNet+SWA(256) at EVERY single context length (-0.0056 @512 -> 1.1530, -0.0062 @1024 -> 1.1373, -0.0058 @2048 -> 1.1331, -0.0062 @4096 -> 1.1311!) at ZERO extra wall-clock or inference FLOPs. Beats Full-Attention ModernGPT even at short T=512 (1.1530 vs 1.1569) while crushing it by -0.2173 bpb at T=4096 with O(T) linear memory AND achieving the lowest continual-learning forgetting (0.0094, 5.7x below ModernGPT) in H3.8!",
       "model_family": "DeltaNet+SWA256+JEPA",
       "optimizer": "NorMuon+AdamW"
     },
@@ -1196,6 +1202,54 @@
       "hypothesis_min_change": 0.004,
       "abstract": "Exact iso-KV-cache architectural ablation on single-epoch FineWeb-Edu (393M unseen tokens): 2 SWA(256) + 6 DeltaNet layers (512 KV slots) vs H3.5's 4 SWA(128) + 4 DeltaNet layers (512 KV slots).",
       "model_family": "DeltaNet3:1+SWA256",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_fw_deltanet_3to1_swa256_jepa",
+      "title": "H3.13: Iso-KV 3:1 DeltaNet + SWA(256) + LLM-JEPA Synthesis",
+      "date": "2027-01-01",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_deltanet_3to1_swa256",
+      "run_dir": "runs/brain_p3_fw/p3_11_deltanet_3to1_swa256_jepa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 30.09,
+      "idle_run": true,
+      "edge_label": "+ LLM-JEPA + SIGReg on 3:1 SWA(256)",
+      "changed": {
+        "aux_loss": "NTP-only -> NTP + 4-step latent LLM-JEPA + SIGReg on 3:1 DeltaNet + SWA(256) (half SWA KV cache vs H3.11)"
+      },
+      "question": "Does adding LLM-JEPA + SIGReg onto our iso-KV 3:1 DeltaNet + SWA(256) backbone match our 1:1 H3.11 champion (1.1311 @4096) at half the SWA KV-cache memory?",
+      "hypothesis": "Improves H3.12 by >= 0.004 bpb across T=512..4096 and lands within 0.004 bpb of H3.11 (1.1311 @4096) at 50% lower SWA KV cache.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.004,
+      "abstract": "Single-variable efficiency synthesis combining 3:1 DeltaNet:SWA (2x256 SWA layers = 50% less KV cache than H3.11) with zero-inference-cost LLM-JEPA + SIGReg on 393M unseen FineWeb-Edu tokens.",
+      "model_family": "DeltaNet3:1+SWA256+JEPA",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_fw_2x_champion",
+      "title": "H3.14: 2x-Token (786M) Champion Scaling — DeltaNet + SWA(256) + JEPA",
+      "date": "2027-01-01",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_deltanet_swa256_jepa",
+      "run_dir": "runs/brain_p3_fw_2x/p3_9_deltanet_swa256_jepa",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 24000,
+      "target_params_m": 30.07,
+      "idle_run": true,
+      "edge_label": "2x single-epoch compute (786M unseen FineWeb tok)",
+      "changed": {
+        "tokens": "12,000 iters (393M tok) -> 24,000 iters (786M unseen single-epoch FineWeb-Edu tokens) on our H3.11 champion"
+      },
+      "question": "Does our grand-slam champion (DeltaNet + SWA256 + LLM-JEPA + SIGReg) scale smoothly across 2x unseen single-epoch tokens (786M) and break 1.100 bpb at T=4096?",
+      "hypothesis": "Improves T=512 bpb by >= 0.025 (1.1530 -> <= 1.128) and breaks 1.100 bpb at T=4096 while retaining strict monotonic 8x extrapolation.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.025,
+      "abstract": "2x single-epoch scaling test (24,000 iters = 786M unseen tokens out of 811M FineWeb-Edu corpus, zero repetition) on our winning 30M Hybrid Gated DeltaNet + SWA(256) + LLM-JEPA + SIGReg architecture.",
+      "model_family": "DeltaNet+SWA256+JEPA (2x)",
       "optimizer": "NorMuon+AdamW"
     }
   ],
