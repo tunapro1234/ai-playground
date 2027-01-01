@@ -141,7 +141,7 @@ def _probe_one_step_oos_lp(model: ModernGPT, chunk: torch.Tensor, device: torch.
         logits0 = model.lm_head(model.forward_hidden(x))
         nll0, ent0, _ = pure_ce_and_z(logits0, y)
     pre_oos = float(nll0[0, half:].mean().item())
-    mean_ent = float(ent0.mean().item())
+    pre_ent = float(ent0[0, half:].mean().item())
 
     mod.weight.requires_grad_(True)
     with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
@@ -154,11 +154,12 @@ def _probe_one_step_oos_lp(model: ModernGPT, chunk: torch.Tensor, device: torch.
         mod.weight.add_((-0.02 / g_norm) * grad.to(mod.weight.dtype))
         with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
             logits1 = model.lm_head(model.forward_hidden(x))
-            nll1, _, _ = pure_ce_and_z(logits1, y)
+            nll1, ent1, _ = pure_ce_and_z(logits1, y)
         post_oos = float(nll1[0, half:].mean().item())
+        post_ent = float(ent1[0, half:].mean().item())
         mod.weight.copy_(w_orig)
 
-    return pre_oos - post_oos, mean_ent, nll0.squeeze(0).cpu()
+    return pre_oos - post_oos, pre_ent - post_ent, nll0.squeeze(0).cpu()
 
 
 def evaluate_backbone(
@@ -308,9 +309,9 @@ def evaluate_backbone(
             gate = torch.ones(ch.numel() - 1)
             s_st, _ = slots.update_state_from_chunk(fwd_fn, slot_targets, ch, s_st, gate, device)
         else:
-            lp, mean_ent, nll_tok = _probe_one_step_oos_lp(model, ch, device)
-            sig = modulator.compute(nll_tok, lp_raw=lp, mean_entropy=mean_ent)
-            gate = sig["gate"]
+            dce, dh, nll_tok = _probe_one_step_oos_lp(model, ch, device)
+            sig = modulator.compute_chunk_gate(nll_tok, dce, dh)
+            gate = sig["token_gate"]
             g_mean = float(gate.mean().item())
             if kind == "ntv":
                 ntv_gates.append(g_mean)
@@ -365,6 +366,7 @@ def main() -> None:
         ("H3.7_DeltaNet_SWA_3to1", Path(args.ckpt_root) / "p3_6_deltanet_3to1" / "ckpt.pt"),
         ("H3.9_DeltaNet_AttnRes", Path(args.ckpt_root) / "p3_7_deltanet_attnres" / "ckpt.pt"),
         ("H3.10_DeltaNet_SWA256", Path(args.ckpt_root) / "p3_8_deltanet_swa256" / "ckpt.pt"),
+        ("H3.11_DeltaNet_SWA256_JEPA", Path(args.ckpt_root) / "p3_9_deltanet_swa256_jepa" / "ckpt.pt"),
     ]
 
     print("\n================ H3.8: CROSS-ARCHITECTURE ONLINE PLASTICITY SHOOTOUT ================", flush=True)

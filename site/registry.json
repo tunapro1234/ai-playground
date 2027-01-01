@@ -1136,6 +1136,9 @@
       "target_params_m": 29.55,
       "idle_run": true,
       "edge_label": "SWA window 128 -> 256 tokens",
+      "custom_verdict": "held",
+      "headline_metric": "bpb 1.1373 @4096 (-0.211 vs Full!) · val 3.4669",
+      "headline_delta": "-0.0358 val vs SWA128 · 0% slowdown!",
       "changed": {
         "swa_window": "128 -> 256 tokens on 50/50 Hybrid Gated DeltaNet + SWA (single-epoch FineWeb-Edu)"
       },
@@ -1143,7 +1146,7 @@
       "hypothesis": "Improves T=512 bpb by >= 0.004 over H3.5 (1.1633 -> <= 1.159) while preserving T=4096 bpb <= 1.145.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.004,
-      "abstract": "Single-variable local-receptive-field ablation on single-epoch FineWeb-Edu (393M unseen tokens) comparing SWA(256) vs SWA(128) inside 50/50 Gated DeltaNet + SWA across T=512..4096.",
+      "abstract": "MASSIVE PASS & NEW ALL-TIME HYBRID CHAMPION on single-epoch FineWeb-Edu (393M unseen tokens): doubling SWA window 128 -> 256 dropped val loss -0.0358 nats (3.5027 -> 3.4669, virtually tying Full Attn 3.4625!), beat SWA(128) at EVERY length (1.1586 -> 1.1435 -> 1.1389 -> 1.1373 @4096, crushing Full RoPE Attn 1.3484 by -0.2111 bpb!), and ran in the EXACT same wall-clock time (25,895s vs 25,911s) with O(T) linear memory!",
       "model_family": "DeltaNet+SWA256",
       "optimizer": "NorMuon+AdamW"
     },
@@ -1169,6 +1172,30 @@
       "hypothesis_min_change": 0.004,
       "abstract": "Single-variable single-epoch FineWeb-Edu synthesis testing whether LLM-JEPA + SIGReg (proven on unseen FineWeb prose in H3.6) stacks cleanly onto widened DeltaNet + SWA(256).",
       "model_family": "DeltaNet+SWA256+JEPA",
+      "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h3_fw_deltanet_3to1_swa256",
+      "title": "H3.12: Iso-KV-Cache 3:1 DeltaNet + SWA(256) vs 1:1 SWA(128)",
+      "date": "2027-01-01",
+      "plane": "brain_architectures",
+      "parent": "h3_fw_deltanet_swa256",
+      "run_dir": "runs/brain_p3_fw/p3_10_deltanet_3to1_swa256",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 29.56,
+      "idle_run": true,
+      "edge_label": "3:1 (2x256) = exact iso-KV budget vs H3.5 (4x128)",
+      "changed": {
+        "swa_every_n": "2 (4x256 SWA) -> 4 (2x256 SWA, exact 512 total KV slots matching H3.5 4x128!)"
+      },
+      "question": "At the EXACT same total SWA KV-cache budget (512 total window slots), does concentrating KV into fewer wider layers (2x256, 3:1 DeltaNet) beat spreading it across more narrower layers (4x128, 1:1 DeltaNet)?",
+      "hypothesis": "Beats iso-KV H3.5 (4x128, val 3.5027 / bpb@4096 1.1447) by >= 0.004 bpb while staying within 0.004 bpb of 2x-KV H3.10 (4x256).",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.004,
+      "abstract": "Exact iso-KV-cache architectural ablation on single-epoch FineWeb-Edu (393M unseen tokens): 2 SWA(256) + 6 DeltaNet layers (512 KV slots) vs H3.5's 4 SWA(128) + 4 DeltaNet layers (512 KV slots).",
+      "model_family": "DeltaNet3:1+SWA256",
       "optimizer": "NorMuon+AdamW"
     }
   ],
