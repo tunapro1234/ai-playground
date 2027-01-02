@@ -40,18 +40,31 @@ sys.path.insert(0, str(Path(__file__).resolve().parent))
 from brain_p2_qwen15b import build_qwen_partitions  # noqa: E402
 
 from ai_playground.lib.plasticity.growing_moe import (  # noqa: E402
+    ACTION_SKIP,
     GrowingMoEConfig,
     HookedGrowingMoEBrain,
+    NeuronDissatisfactionProbe,
     NullSpaceTrunkCoAdapter,
     online_grpo_step,
 )
 
 
-def _exact_contains_reward(expected: str) -> Callable[[str], float]:
+def _exact_contains_reward(expected: str, cot_mode: bool = False) -> Callable[[str], float]:
     exp_clean = expected.strip().upper()
 
     def _score(completion: str) -> float:
         text = completion.strip().upper()
+        if cot_mode:
+            # Prefer explicit 'FINAL:' extraction, else fall back to last alphanumeric token
+            m = re.search(r"FINAL\s*[:=]\s*([A-Z0-9_-]+)", text)
+            if m:
+                return 1.0 if m.group(1) == exp_clean else 0.0
+            toks = re.findall(r"[A-Z0-9_-]+", text)
+            if toks and toks[-1] == exp_clean:
+                return 0.85
+            if exp_clean in toks:
+                return 0.35
+            return 0.0
         # Reward exact clean answer highest, partial match if buried in extra words
         first_tok = re.split(r"[\s,.;:\n]+", text)[0] if text else ""
         if first_tok == exp_clean:
@@ -63,7 +76,7 @@ def _exact_contains_reward(expected: str) -> Callable[[str], float]:
     return _score
 
 
-def build_verifiable_skill_stream(tokenizer: Any, seed: int = 2027) -> dict[str, Any]:
+def build_verifiable_skill_stream(tokenizer: Any, seed: int = 2027, cot_mode: bool = False) -> dict[str, Any]:
     """Build 4 deterministic verifiable skill families (train + held-out eval) + easy/noisy distractors."""
     rng = random.Random(seed)
     skills: dict[str, dict[str, list[dict[str, Any]]]] = {}
@@ -73,8 +86,14 @@ def build_verifiable_skill_stream(tokenizer: Any, seed: int = 2027) -> dict[str,
     for _ in range(18):
         a, b = rng.randint(2, 12), rng.randint(1, 11)
         ans = str((a * 3 + b) % 13)
-        p = f"[MOD13] Output ONLY the integer for ({a}*3 + {b}) mod 13:\nAnswer:"
-        s1.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans), "skill": "S1_MOD"})
+        if cot_mode:
+            p = (
+                "[MOD13] Example: (4*3 + 5) mod 13 -> Steps: 4*3=12, 12+5=17, 17 mod 13=4. Final: 4\n"
+                f"[MOD13] Compute ({a}*3 + {b}) mod 13 -> Steps:"
+            )
+        else:
+            p = f"[MOD13] Output ONLY the integer for ({a}*3 + {b}) mod 13:\nAnswer:"
+        s1.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans, cot_mode), "skill": "S1_MOD"})
     skills["S1_MOD"] = {"train": s1[:10], "eval": s1[10:]}
 
     # Skill 2: Symbolic Rule Tagging (S2_LOGIC)
@@ -82,8 +101,15 @@ def build_verifiable_skill_stream(tokenizer: Any, seed: int = 2027) -> dict[str,
     for _ in range(18):
         u, v = rng.randint(1, 14), rng.randint(1, 14)
         ans = "KRON" if (u > 6 and v % 2 == 0) else ("VELA" if (u + v) > 15 else "MIRA")
-        p = f"[SIGIL] Rule: u>6 and v even->KRON; elif u+v>15->VELA; else->MIRA. For u={u}, v={v}, output ONLY the tag:\nAnswer:"
-        s2.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans), "skill": "S2_LOGIC"})
+        if cot_mode:
+            p = (
+                "[SIGIL] Rule: u>6 & v even->KRON; elif u+v>15->VELA; else->MIRA.\n"
+                "Example: u=8, v=4 -> Steps: 8>6 and 4 even -> KRON. Final: KRON\n"
+                f"Task: u={u}, v={v} -> Steps:"
+            )
+        else:
+            p = f"[SIGIL] Rule: u>6 and v even->KRON; elif u+v>15->VELA; else->MIRA. For u={u}, v={v}, output ONLY the tag:\nAnswer:"
+        s2.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans, cot_mode), "skill": "S2_LOGIC"})
     skills["S2_LOGIC"] = {"train": s2[:10], "eval": s2[10:]}
 
     # Skill 3: Deterministic Word Cipher (S3_CIPHER)
@@ -96,8 +122,15 @@ def build_verifiable_skill_stream(tokenizer: Any, seed: int = 2027) -> dict[str,
     for w in words:
         vc = sum(1 for c in w if c in "aeiou")
         ans = f"{w[:2].upper()}{vc}"
-        p = f"[GLYF] Output ONLY first 2 uppercase letters + vowel count of '{w}' (e.g. 'cat'->CA1):\nAnswer:"
-        s3.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans), "skill": "S3_CIPHER"})
+        if cot_mode:
+            p = (
+                "[GLYF] First 2 uppercase letters + vowel(a,e,i,o,u) count.\n"
+                "Example: 'planet' -> Steps: first2=PL, vowels(a,e)=2. Final: PL2\n"
+                f"Task: '{w}' -> Steps:"
+            )
+        else:
+            p = f"[GLYF] Output ONLY first 2 uppercase letters + vowel count of '{w}' (e.g. 'cat'->CA1):\nAnswer:"
+        s3.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans, cot_mode), "skill": "S3_CIPHER"})
     skills["S3_CIPHER"] = {"train": s3[:10], "eval": s3[10:]}
 
     # Skill 4: Exact Mini-Code Expression Trace (S4_TRACE)
@@ -105,16 +138,22 @@ def build_verifiable_skill_stream(tokenizer: Any, seed: int = 2027) -> dict[str,
     for _ in range(18):
         x, y = rng.randint(2, 9), rng.randint(1, 7)
         ans = str(2 * x - y + (x % 3))
-        p = f"[TRACE] x={x}; y={y}; print(2*x - y + (x%3)). Output ONLY the integer:\nAnswer:"
-        s4.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans), "skill": "S4_TRACE"})
+        if cot_mode:
+            p = (
+                "[TRACE] Example: x=5, y=2 -> Steps: 2*5=10, 10-2=8, 5%3=2, 8+2=10. Final: 10\n"
+                f"[TRACE] x={x}, y={y}; compute 2*x - y + (x%3) -> Steps:"
+            )
+        else:
+            p = f"[TRACE] x={x}; y={y}; print(2*x - y + (x%3)). Output ONLY the integer:\nAnswer:"
+        s4.append({"prompt": p, "expected": ans, "reward_fn": _exact_contains_reward(ans, cot_mode), "skill": "S4_TRACE"})
     skills["S4_TRACE"] = {"train": s4[:10], "eval": s4[10:]}
 
     # Distractor 1: Already-mastered easy prompts (must SKIP!)
     easy = [
-        {"prompt": "Output ONLY the integer for 2 + 2:\nAnswer:", "expected": "4", "reward_fn": _exact_contains_reward("4"), "skill": "EASY"},
-        {"prompt": "Output ONLY the integer for 5 + 3:\nAnswer:", "expected": "8", "reward_fn": _exact_contains_reward("8"), "skill": "EASY"},
-        {"prompt": "Output ONLY the integer for 4 + 4:\nAnswer:", "expected": "8", "reward_fn": _exact_contains_reward("8"), "skill": "EASY"},
-        {"prompt": "Output ONLY the integer for 6 + 1:\nAnswer:", "expected": "7", "reward_fn": _exact_contains_reward("7"), "skill": "EASY"},
+        {"prompt": "Output ONLY the integer for 2 + 2:\nAnswer:", "expected": "4", "reward_fn": _exact_contains_reward("4", cot_mode), "skill": "EASY"},
+        {"prompt": "Output ONLY the integer for 5 + 3:\nAnswer:", "expected": "8", "reward_fn": _exact_contains_reward("8", cot_mode), "skill": "EASY"},
+        {"prompt": "Output ONLY the integer for 4 + 4:\nAnswer:", "expected": "8", "reward_fn": _exact_contains_reward("8", cot_mode), "skill": "EASY"},
+        {"prompt": "Output ONLY the integer for 6 + 1:\nAnswer:", "expected": "7", "reward_fn": _exact_contains_reward("7", cot_mode), "skill": "EASY"},
     ]
 
     # Distractor 2: Unsolvable Noisy-TV garbage prompts (must SKIP & spawn ZERO experts!)
@@ -184,24 +223,31 @@ def eval_skill_pass1(
     tokenizer: Any,
     eval_items: list[dict[str, Any]],
     device: torch.device,
+    max_new_tokens: int = 6,
 ) -> float:
     hits = []
     for it in eval_items:
         p_ids = torch.tensor(tokenizer.encode(it["prompt"], add_special_tokens=False), dtype=torch.long, device=device)
-        _, texts, _ = sample_rollouts_with_moe(brain, tokenizer, p_ids, n_samples=1, max_new_tokens=6, temperature=0.0, device=device)
-        hits.append(1.0 if it["reward_fn"](texts[0]) >= 0.99 else 0.0)
+        _, texts, _ = sample_rollouts_with_moe(brain, tokenizer, p_ids, n_samples=1, max_new_tokens=max_new_tokens, temperature=0.0, device=device)
+        hits.append(1.0 if it["reward_fn"](texts[0]) >= 0.84 else 0.0)
     return float(np.mean(hits))
 
 
 def main() -> None:
-    parser = argparse.ArgumentParser(description="H5.3 Closed-Loop Self-Triggered Growing-MoE + Online GRPO Machine")
+    parser = argparse.ArgumentParser(description="H5.3/H5.4 Closed-Loop Self-Triggered Growing-MoE + Online GRPO Machine")
     parser.add_argument("--model-id", type=str, default="Qwen/Qwen2.5-1.5B")
     parser.add_argument("--hf-home", type=str, default="/mnt/depo1/ai-playground/hf_cache")
     parser.add_argument("--group-size", type=int, default=6)
     parser.add_argument("--expert-rank", type=int, default=192)
+    parser.add_argument("--cot-mode", action="store_true", help="H5.4: 1-shot short-CoT scratchpad rollouts")
+    parser.add_argument("--max-new-tokens", type=int, default=0, help="0 = auto (28 for cot-mode else 6)")
+    parser.add_argument("--output-scale", type=float, default=1.0, help="Expert residual output scale (H1/H5.4: 0.12)")
+    parser.add_argument("--lr", type=float, default=2.5e-3, help="MoE + co-adapt online GRPO lr (H5.4: 8e-4)")
+    parser.add_argument("--h52-trigger-ckpt", type=str, default="", help="Optional H5.2 sparse neuron probe checkpoint")
     parser.add_argument("--out-dir", type=str, default="runs/brain_h5_3_self_triggered_rl_moe")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
+    rollout_max_toks = args.max_new_tokens if args.max_new_tokens > 0 else (28 if args.cot_mode else 6)
 
     os.environ["HF_HOME"] = args.hf_home
     t0 = time.perf_counter()
@@ -221,8 +267,38 @@ def main() -> None:
 
     valid_vocab = min(151643, int(tokenizer.vocab_size))
     parts, train_chunks = build_qwen_partitions(tokenizer, valid_vocab)
-    bench = build_verifiable_skill_stream(tokenizer, seed=2027)
+    bench = build_verifiable_skill_stream(tokenizer, seed=2027, cot_mode=args.cot_mode)
     skill_names = ["S1_MOD", "S2_LOGIC", "S3_CIPHER", "S4_TRACE"]
+
+    # Optional H5.2 Sparse 32-Neuron Metacognitive Pre-Screen (fast zero-rollout skip on mastered/noisy!)
+    h52_probe: NeuronDissatisfactionProbe | None = None
+    h52_layer: int = 20
+    if args.h52_trigger_ckpt and Path(args.h52_trigger_ckpt).exists():
+        ck = torch.load(args.h52_trigger_ckpt, map_location="cpu", weights_only=False)
+        h52_layer = int(ck.get("best_layer", 20))
+        h52_probe = NeuronDissatisfactionProbe(d_model=model.config.hidden_size, top_k_neurons=32, n_classes=3)
+        h52_probe.load_state_dict(ck["neuron_probe"])
+        h52_probe.eval().to(device)
+        print(f"[H5.4] Loaded H5.2 L{h52_layer} Top-32 Selective Neuron Trigger from {args.h52_trigger_ckpt}", flush=True)
+
+    @torch.no_grad()
+    def _neuron_skip_prob(p_ids: torch.Tensor) -> float:
+        if h52_probe is None:
+            return 0.0
+        cap: dict[str, torch.Tensor] = {}
+
+        def _hk(_m, _inp, out):
+            t = out[0] if isinstance(out, tuple) else out
+            cap["h"] = t[0, -1, :].float()
+
+        h = model.model.layers[h52_layer].register_forward_hook(_hk)
+        try:
+            with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
+                _ = model(p_ids.unsqueeze(0))
+        finally:
+            h.remove()
+        probs = F.softmax(h52_probe(cap["h"].unsqueeze(0)), dim=-1)
+        return float(probs[0, ACTION_SKIP].item())
 
     fwd_fn = lambda x: model(x).logits
     moe_targets = {"layers.14": model.model.layers[14], "layers.15": model.model.layers[15]}
@@ -255,7 +331,10 @@ def main() -> None:
 
     # Measure Frozen Base anchor
     zero_brain = HookedGrowingMoEBrain(model, fwd_fn, moe_targets, GrowingMoEConfig(d_model=model.config.hidden_size))
-    base_pass1 = {s: eval_skill_pass1(zero_brain, tokenizer, bench["skills"][s]["eval"], device) for s in skill_names}
+    base_pass1 = {
+        s: eval_skill_pass1(zero_brain, tokenizer, bench["skills"][s]["eval"], device, max_new_tokens=rollout_max_toks)
+        for s in skill_names
+    }
     base_mean_p1 = float(np.mean(list(base_pass1.values())))
     print(f"[H5.3] Frozen Base Pass@1: {base_pass1} (mean={100*base_mean_p1:.1f}%)", flush=True)
 
@@ -297,6 +376,7 @@ def main() -> None:
             spawn_novelty_thresh=0.45,
             max_experts=10,
             merge_cos_thresh=0.88,
+            output_scale=args.output_scale,
         )
         brain = HookedGrowingMoEBrain(model, fwd_fn, moe_targets, cfg, trunk_coadapter=coadapter).to(device)
         brain.fit_baseline_means(train_chunks[:12], device)
@@ -305,6 +385,7 @@ def main() -> None:
         rl_distractor = 0
         spawns_skill = 0
         spawns_noisy = 0
+        neuron_prescreen_skips = 0
         after_skill_p1: dict[str, float] = {}
 
         for phase_name, phase_items in stream:
@@ -314,11 +395,19 @@ def main() -> None:
 
             for it in phase_items:
                 p_ids = torch.tensor(tokenizer.encode(it["prompt"], add_special_tokens=False), dtype=torch.long, device=device)
+                # 0. Optional H5.2 Internal 32-Neuron Fast Pre-Screen (skips high-confidence EASY/NOISY before rollouts!)
+                if use_trigger and h52_probe is not None and _neuron_skip_prob(p_ids) >= 0.90:
+                    neuron_prescreen_skips += 1
+                    continue
+
                 # 1. Inspect prompt perplexity (rejects Noisy-TV static before wasting RL or spawning!)
                 with torch.no_grad():
                     with torch.amp.autocast("cuda", dtype=torch.bfloat16, enabled=(device.type == "cuda")):
                         p_logits = brain.forward_with_moe(p_ids[:-1].unsqueeze(0))
                     p_nll = float(F.cross_entropy(p_logits.reshape(-1, p_logits.size(-1)).float(), p_ids[1:].reshape(-1)).item())
+
+                if use_trigger and p_nll > 7.0:
+                    continue
 
                 # 2. Metacognitive check: sample G rollouts & check self-dissatisfaction + learnability!
                 comps, texts, ent0 = sample_rollouts_with_moe(
@@ -326,8 +415,8 @@ def main() -> None:
                     tokenizer,
                     p_ids,
                     n_samples=args.group_size,
-                    max_new_tokens=6,
-                    temperature=0.85,
+                    max_new_tokens=rollout_max_toks,
+                    temperature=0.80,
                     device=device,
                     force_expert_id=phase_active_eid,
                 )
@@ -371,12 +460,12 @@ def main() -> None:
                         m.weight.requires_grad_(use_coadapt)
                     if use_coadapt:
                         train_params.extend([m.weight for m in trunk_modules.values()])
-                    lr = 2.5e-3 if use_coadapt else 3e-3
+                    lr = args.lr if use_coadapt else args.lr * 1.2
                 else:
                     for m in trunk_modules.values():
                         m.weight.requires_grad_(True)
                     train_params = [m.weight for m in trunk_modules.values()]
-                    lr = 5e-4
+                    lr = min(5e-4, args.lr)
 
                 opt = torch.optim.AdamW(train_params, lr=lr, weight_decay=0.01)
                 step_info = online_grpo_step(
@@ -404,10 +493,15 @@ def main() -> None:
                     brain.consolidate_sleep(min_usage=1, mature_active=True)
                 if use_coadapt and coadapter is not None and phase_chunks_for_subspace:
                     coadapter.observe_domain_subspace(lambda z: brain.forward_with_moe(z), phase_chunks_for_subspace[:6], device)
-                after_skill_p1[phase_name] = eval_skill_pass1(brain, tokenizer, bench["skills"][phase_name]["eval"], device)
+                after_skill_p1[phase_name] = eval_skill_pass1(
+                    brain, tokenizer, bench["skills"][phase_name]["eval"], device, max_new_tokens=rollout_max_toks
+                )
 
         # Final zero-reset evaluation across ALL 4 verifiable skills!
-        final_p1 = {s: eval_skill_pass1(brain, tokenizer, bench["skills"][s]["eval"], device) for s in skill_names}
+        final_p1 = {
+            s: eval_skill_pass1(brain, tokenizer, bench["skills"][s]["eval"], device, max_new_tokens=rollout_max_toks)
+            for s in skill_names
+        }
         mean_p1 = float(np.mean(list(final_p1.values())))
         bwd_fgt = float(np.mean([max(0.0, after_skill_p1.get(s, base_pass1[s]) - final_p1[s]) for s in skill_names[:-1]]))
         _restore_trunk()
@@ -421,6 +515,7 @@ def main() -> None:
             "rl_updates_distractor": rl_distractor,
             "experts_spawned_skill": spawns_skill,
             "experts_spawned_noisy": spawns_noisy,
+            "neuron_prescreen_skips": neuron_prescreen_skips,
             "final_experts": brain.num_experts() if use_moe else 0,
             "elapsed_s": round(time.perf_counter() - t_arm, 1),
         }

@@ -98,3 +98,103 @@ class ModernMLP(nn.Module):
             x = relu_squared(x)
         x = self.c_proj(x)
         return self.dropout(x)
+
+
+class DeepSeekMoEMLP(nn.Module):
+    """Explicit DeepSeek-V3 style Fine-Grained MoE FFN with Aux-Loss-Free Bias Load Balancing.
+
+    Architecture (exact iso-active-FLOPs when ``shared_dim + top_k * expert_dim == dense_hidden``):
+      - 1 always-active ``shared_expert`` (handles common grammar/syntax, keeps Canon-D)
+      - ``num_routed_experts`` fine-grained routed ``ModernMLP`` experts (top-K selected per token)
+      - Sigmoid affinity routing with non-gradient bias balancing (DeepSeek-V3, Dec 2024):
+          * Selection: ``top_k(sigmoid(router(x)) + router_bias)``
+          * Mixing weight: normalized raw ``sigmoid(router(x))`` over selected top-K experts
+          * Balance update (during ``training``): ``router_bias += bias_lr * sign(1/E - load)``
+    """
+
+    def __init__(
+        self,
+        n_embd: int,
+        shared_dim: int = 512,
+        num_routed_experts: int = 6,
+        top_k: int = 2,
+        expert_dim: int = 640,
+        activation: str = "xielu",
+        use_canon_d: bool = True,
+        dropout: float = 0.0,
+        bias: bool = False,
+        bias_lr: float = 1e-3,
+    ) -> None:
+        super().__init__()
+        assert 1 <= top_k <= num_routed_experts
+        self.n_embd = n_embd
+        self.num_routed_experts = num_routed_experts
+        self.top_k = top_k
+        self.bias_lr = bias_lr
+
+        self.shared_expert = ModernMLP(
+            n_embd=n_embd,
+            hidden_dim=shared_dim,
+            activation=activation,
+            use_canon_d=use_canon_d,
+            dropout=dropout,
+            bias=bias,
+        )
+        # Routed experts operate on sparse token subsets so Canon-D (causal seq conv) is off
+        self.experts = nn.ModuleList(
+            [
+                ModernMLP(
+                    n_embd=n_embd,
+                    hidden_dim=expert_dim,
+                    activation=activation,
+                    use_canon_d=False,
+                    dropout=dropout,
+                    bias=bias,
+                )
+                for _ in range(num_routed_experts)
+            ]
+        )
+        self.router = nn.Linear(n_embd, num_routed_experts, bias=False)
+        self.register_buffer("router_bias", torch.zeros(num_routed_experts, dtype=torch.float32))
+        self.register_buffer(
+            "last_expert_load",
+            torch.full((num_routed_experts,), 1.0 / num_routed_experts, dtype=torch.float32),
+        )
+
+    def forward(self, x: torch.Tensor) -> torch.Tensor:
+        # 1. Always-active shared expert on full contiguous sequence (B, T, D)
+        shared_out = self.shared_expert(x)
+
+        # 2. Explicit token-level top-K sigmoid affinity routing
+        B, T, D = x.shape
+        x_flat = x.reshape(-1, D)
+        raw_scores = torch.sigmoid(self.router(x_flat).float())  # (N, E)
+        sel_scores = raw_scores + self.router_bias.unsqueeze(0)
+        _, topk_idx = torch.topk(sel_scores, k=self.top_k, dim=-1)  # (N, K)
+
+        # Weights come purely from raw_scores (bias affects selection ONLY, never gradient bias)
+        topk_raw = torch.gather(raw_scores, dim=-1, index=topk_idx)
+        topk_w = (topk_raw / topk_raw.sum(dim=-1, keepdim=True).clamp_min(1e-6)).to(x.dtype)
+
+        # 3. Auxiliary-loss-free bias update during training (DeepSeek-V3 Algorithm)
+        with torch.no_grad():
+            counts = torch.bincount(topk_idx.reshape(-1), minlength=self.num_routed_experts).float()
+            load = counts / max(1.0, float(topk_idx.numel()))
+            self.last_expert_load.copy_(load)
+            if self.training:
+                target = 1.0 / float(self.num_routed_experts)
+                self.router_bias.add_(self.bias_lr * torch.sign(target - load))
+                self.router_bias.clamp_(-2.0, 2.0)
+
+        # 4. Sparse token dispatch per routed expert (readable & exact!)
+        routed_out = torch.zeros_like(x_flat)
+        for e_idx, expert in enumerate(self.experts):
+            tok_pos, slot_pos = torch.where(topk_idx == e_idx)
+            if tok_pos.numel() == 0:
+                continue
+            e_in = x_flat.index_select(0, tok_pos)
+            e_out = expert(e_in)
+            w = topk_w[tok_pos, slot_pos].unsqueeze(-1)
+            routed_out.index_add_(0, tok_pos, e_out * w)
+
+        return shared_out + routed_out.view(B, T, D)

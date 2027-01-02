@@ -178,6 +178,54 @@ class TestGrowingMoE(unittest.TestCase):
         diff_after = _seq_lp(c_good) - _seq_lp(c_bad)
         self.assertGreater(diff_after, diff_before)
 
+    def test_deepseek_moe_mlp_and_modern_gpt_deltanet_moe(self) -> None:
+        from ai_playground.lib.mlp import DeepSeekMoEMLP
+        from ai_playground.lib.optimizers import NorMuonAdamWBuilder
+        from ai_playground.models.modern_gpt import ModernGPT, ModernGPTConfig
+
+        torch.manual_seed(31)
+        moe = DeepSeekMoEMLP(n_embd=32, shared_dim=16, num_routed_experts=4, top_k=2, expert_dim=16, bias_lr=0.05)
+        moe.train()
+        x = torch.randn(2, 8, 32, requires_grad=True)
+        bias_before = moe.router_bias.clone()
+        y = moe(x)
+        self.assertEqual(tuple(y.shape), (2, 8, 32))
+        y.pow(2).mean().backward()
+        self.assertIsNotNone(x.grad)
+        self.assertAlmostEqual(float(moe.last_expert_load.sum().item()), 1.0, places=5)
+        self.assertGreater(float((moe.router_bias - bias_before).abs().sum().item()), 0.0)
+
+        cfg = ModernGPTConfig(
+            vocab_size=64,
+            block_size=32,
+            n_layer=4,
+            n_head=4,
+            n_embd=32,
+            hybrid_deltanet=True,
+            swa_window=16,
+            swa_every_n=2,
+            residual_mode="standard",
+            use_moe=True,
+            moe_shared_dim=16,
+            moe_routed_experts=4,
+            moe_top_k=2,
+            moe_expert_dim=16,
+            use_fused_linear_ce=False,
+        )
+        m = ModernGPT(cfg, verbose=False)
+        idx = torch.randint(0, 64, (2, 16))
+        tgt = torch.randint(0, 64, (2, 16))
+        loss = m.forward_loss(idx, tgt)
+        self.assertTrue(math.isfinite(float(loss.item())))
+        loss.backward()
+        # Router must be routed to AdamW (not NorMuon) by NorMuonAdamWBuilder
+        opt = NorMuonAdamWBuilder(verbose=False).build(m, "cpu")
+        muon_ids = {id(p) for g in opt.param_groups if g["is_muon"] for p in g["params"]}
+        for blk in m.blocks:
+            self.assertNotIn(id(blk.mlp.router.weight), muon_ids)
+            self.assertIn(id(blk.mlp.shared_expert.c_fc.weight), muon_ids)
+            self.assertIn(id(blk.mlp.experts[0].c_fc.weight), muon_ids)
+
 
 if __name__ == "__main__":
     unittest.main()

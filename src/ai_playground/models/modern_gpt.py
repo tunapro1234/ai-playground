@@ -26,7 +26,7 @@ from ai_playground.lib.embeddings import RotaryEmbedding, TokenEmbedding
 from ai_playground.lib.engram import EngramMemoryLayer
 from ai_playground.lib.losses import CrossEntropyLoss, FusedLinearCrossEntropyLoss
 from ai_playground.lib.mhc import MHCSublayerMixer
-from ai_playground.lib.mlp import ModernMLP
+from ai_playground.lib.mlp import DeepSeekMoEMLP, ModernMLP
 from ai_playground.lib.norms import RMSNorm
 
 
@@ -68,6 +68,12 @@ class ModernGPTConfig:
     use_engram: bool = False
     engram_slots: int = 16384
     engram_dim: int = 256
+    use_moe: bool = False
+    moe_shared_dim: int = 512
+    moe_routed_experts: int = 6
+    moe_top_k: int = 2
+    moe_expert_dim: int = 640
+    moe_bias_lr: float = 1e-3
     z_loss_weight: float = 1e-4
     use_fused_linear_ce: bool = True
     ce_chunk_size: int = 1024
@@ -140,15 +146,29 @@ class ModernGPTBlock(nn.Module):
             )
         self.ln_2 = RMSNorm(config.n_embd, use_fused=False)
         self.canon_c = CanonLayer(config.n_embd) if config.use_canon else None
-        self.mlp = ModernMLP(
-            n_embd=config.n_embd,
-            hidden_dim=config.mlp_hidden,
-            activation=config.activation,
-            topk_frac=config.topk_frac,
-            use_canon_d=config.use_canon,
-            dropout=config.dropout,
-            bias=config.bias,
-        )
+        if config.use_moe:
+            self.mlp: nn.Module = DeepSeekMoEMLP(
+                n_embd=config.n_embd,
+                shared_dim=config.moe_shared_dim,
+                num_routed_experts=config.moe_routed_experts,
+                top_k=config.moe_top_k,
+                expert_dim=config.moe_expert_dim,
+                activation=config.activation,
+                use_canon_d=config.use_canon,
+                dropout=config.dropout,
+                bias=config.bias,
+                bias_lr=config.moe_bias_lr,
+            )
+        else:
+            self.mlp = ModernMLP(
+                n_embd=config.n_embd,
+                hidden_dim=config.mlp_hidden,
+                activation=config.activation,
+                topk_frac=config.topk_frac,
+                use_canon_d=config.use_canon,
+                dropout=config.dropout,
+                bias=config.bias,
+            )
 
     def attn_sublayer(
         self,

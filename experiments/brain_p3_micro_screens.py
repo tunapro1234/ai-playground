@@ -193,6 +193,22 @@ def build_variant_config(variant: str, vocab_size: int) -> ModernGPTConfig:
             sigreg_weight=0.05,
         )
         return ModernGPTConfig(**base)
+    if variant == "p3_12_deltanet_swa256_moe":
+        # H5.5: Exact Iso-Active-FLOPs DeepSeekMoE (1 shared 512 + top-2/6 routed 640 = 1792 active hidden!)
+        base.update(
+            hybrid_deltanet=True,
+            swa_window=256,
+            swa_every_n=2,
+            deltanet_chunk_size=32,
+            residual_mode="standard",
+            use_moe=True,
+            moe_shared_dim=512,
+            moe_routed_experts=6,
+            moe_top_k=2,
+            moe_expert_dim=640,
+            moe_bias_lr=1e-3,
+        )
+        return ModernGPTConfig(**base)
     raise ValueError(f"Unknown variant: {variant}")
 
 
@@ -271,6 +287,13 @@ def run_variant(variant: str, out_root: Path, max_iters: int, device: torch.devi
         extra["loop_r3_swap_bpb"] = bpb_r3_swap
         extra["d_bpb_swap_r3"] = round(bpb_r3_swap - r_bpbs["r3"], 4)
 
+    if cfg.use_moe:
+        loads = [blk.mlp.last_expert_load.detach().cpu().tolist() for blk in model.blocks if hasattr(blk.mlp, "last_expert_load")]
+        if loads:
+            arr = np.asarray(loads, dtype=np.float64)
+            extra["moe_mean_expert_load"] = [round(float(x), 4) for x in arr.mean(axis=0)]
+            extra["moe_max_min_load_ratio"] = round(float(arr.max() / max(1e-6, arr.min())), 3)
+
     res = {
         "variant": variant,
         "params_m": round(n_params / 1e6, 3),
@@ -290,7 +313,7 @@ def main() -> None:
         "--variant",
         type=str,
         default="all",
-        choices=["all", "p3_base_modern", "p3_1_looped", "p3_2_deltanet_swa", "p3_3_jepa_sigreg", "p3_4_cortical_topk", "p3_5_deltanet_jepa", "p3_6_deltanet_3to1", "p3_7_deltanet_attnres", "p3_8_deltanet_swa256", "p3_9_deltanet_swa256_jepa", "p3_10_deltanet_3to1_swa256", "p3_11_deltanet_3to1_swa256_jepa"],
+        choices=["all", "p3_base_modern", "p3_1_looped", "p3_2_deltanet_swa", "p3_3_jepa_sigreg", "p3_4_cortical_topk", "p3_5_deltanet_jepa", "p3_6_deltanet_3to1", "p3_7_deltanet_attnres", "p3_8_deltanet_swa256", "p3_9_deltanet_swa256_jepa", "p3_10_deltanet_3to1_swa256", "p3_11_deltanet_3to1_swa256_jepa", "p3_12_deltanet_swa256_moe"],
     )
     parser.add_argument("--max-iters", type=int, default=2500)
     parser.add_argument("--out-root", type=str, default="runs/brain_p3_micro")

@@ -1354,9 +1354,70 @@
       "abstract": "Single-variable scaling fix for H5.1 applying H1's Qwen massive-activation output scale (0.08) and conservative lr (3e-4) to eliminate 3-chunk overfitting while verifying 0 NTV spawns.",
       "model_family": "Qwen2.5-1.5B + GrowingMoE",
       "optimizer": "GrowingMoE + AlphaEdit"
+    },
+    {
+      "id": "h5_4_cot_neuron_rl_moe",
+      "title": "H5.4: CoT-Assisted + L20-Neuron-Triggered Growing-MoE + Online GRPO",
+      "date": "2027-01-02",
+      "plane": "plastic_brain",
+      "parent": "h5_3_self_triggered_rl_moe",
+      "run_dir": "runs/brain_h5_4_cot_neuron_rl_moe",
+      "report_file": "report.json",
+      "recipe": "experiments/brain_h5_3_self_triggered_rl_moe.py",
+      "target_iters": 1,
+      "target_params_m": 1543.0,
+      "idle_run": true,
+      "edge_label": "1-Shot CoT + L20 32-Neuron Gate + scale=0.12",
+      "changed": {
+        "rollout_and_trigger": "Zero-shot 6-tok answer -> 1-shot short-CoT (28-tok scratchpad) + H5.2 Layer-20 Top-32 Selective Neuron fast pre-screen + H1 RMS output_scale=0.12 & lr=8e-4"
+      },
+      "question": "Does adding short-CoT rollouts, H5.2's live 32-neuron pre-screen, and RMS output scaling unlock multi-skill Online GRPO gains across ALL 4 verifiable skills (including S1_MOD and S3_CIPHER) with 0% forgetting and 0 Noisy-TV spawns?",
+      "hypothesis": "Gains >= +10.0% held-out Pass@1 across the 4 verifiable skills with active RL improvement on >= 2 distinct skills, 0 spurious Noisy-TV spawns, 0 distractor RL updates, and <= 2% backward forgetting.",
+      "abstract": "Upgrades H5.3 by wiring H5.2's discovered Layer-20 32-neuron trigger (led by Neuron #397) directly into the live loop, enabling short-CoT scratchpad rollouts so hard skills (S1_MOD, S3_CIPHER) obtain non-zero GRPO reward variance, and applying RMS-safe expert scaling (0.12, lr=8e-4).",
+      "model_family": "Qwen2.5-1.5B + NeuronRL-MoE",
+      "optimizer": "Online GRPO + GrowingMoE"
+    },
+    {
+      "id": "h5_5_from_scratch_moe_deltanet",
+      "title": "H5.5: From-Scratch Iso-Active-FLOPs DeepSeekMoE + DeltaNet + SWA(256)",
+      "date": "2027-01-02",
+      "plane": "brain_arch",
+      "parent": "h3_fw_deltanet_swa256",
+      "run_dir": "runs/brain_p3_fw/p3_12_deltanet_swa256_moe",
+      "report_file": "p3_report.json",
+      "recipe": "experiments/brain_p3_micro_screens.py",
+      "target_iters": 12000,
+      "target_params_m": 50.5,
+      "idle_run": true,
+      "edge_label": "DeepSeekMoE (1 shared + top-2/6 routed, iso-active FLOPs)",
+      "changed": {
+        "mlp": "Dense 1792 ModernMLP -> Explicit DeepSeekMoEMLP (1 always-active shared 512 + top-2 of 6 routed 640 experts = 1792 exact iso-active hidden dim, sigmoid affinity + aux-loss-free bias balancing)"
+      },
+      "question": "At strictly identical active hidden FLOPs per token (1792 = 512 shared + 2x640 routed) and identical 393M unseen FineWeb-Edu tokens, does replacing dense MLP with DeepSeek-V3 style fine-grained MoE beat our H3.10 DeltaNet+SWA(256) dense backbone across T=512..4096?",
+      "hypothesis": "Beats parent H3.10 (val 3.4669, bpb@512=1.1586, bpb@4096=1.1373) by >= 0.015 bpb across all context lengths while maintaining healthy expert balance (max/min load ratio <= 1.5) via auxiliary-loss-free bias updates.",
+      "hypothesis_direction": "lower",
+      "hypothesis_min_change": 0.015,
+      "abstract": "Single-variable iso-active-FLOPs MoE architecture experiment on 393M unseen FineWeb-Edu tokens: swaps dense 1792 MLP in H3.10 for explicit DeepSeekMoEMLP (1 shared 512 + top-2/6 routed 640 experts, 29.55M active / ~50.5M total params, aux-loss-free bias balancing) trained with NorMuon on experts and AdamW on routers.",
+      "model_family": "DeltaNet+SWA256+DeepSeekMoE",
+      "optimizer": "NorMuon+AdamW"
     }
   ],
   "methods": [
+    {
+      "name": "DeepSeek-V3 Fine-Grained MoE + Aux-Loss-Free Bias Balancing",
+      "kind": "Sparse Architecture",
+      "status": "Implemented",
+      "summary": "Replaces dense FFN with 1 always-active shared ModernMLP plus fine-grained top-K routed ModernMLP experts using sigmoid affinity routing and non-gradient sign-based router bias updates for load balancing.",
+      "plus": [
+        "Exact iso-active-FLOPs drop-in against dense ModernMLP (512 shared + 2x640 routed = 1792 active hidden dim)",
+        "Aux-loss-free bias updates balance expert loads without distorting language-modeling gradients",
+        "Expert 2D weights route to NorMuon orthogonalization while routers cleanly use AdamW"
+      ],
+      "minus": [
+        "Higher total parameter memory footprint (~50.5M total for 29.55M active)",
+        "Sparse Python token-dispatch loop adds small kernel-launch overhead compared to fused dense GEMMs"
+      ]
+    },
     {
       "name": "Growing Neurogenesis MoE + Null-Space Co-Adaptation",
       "kind": "Continual Architecture",
