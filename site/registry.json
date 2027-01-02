@@ -1254,9 +1254,106 @@
       "abstract": "2x single-epoch scaling test (24,000 iters = 786M unseen tokens out of 811M FineWeb-Edu corpus, zero repetition) on our winning 30M Hybrid Gated DeltaNet + SWA(256) + LLM-JEPA + SIGReg architecture.",
       "model_family": "DeltaNet+SWA256+JEPA (2x)",
       "optimizer": "NorMuon+AdamW"
+    },
+    {
+      "id": "h5_1_growing_moe",
+      "title": "H5.1: Growing Neurogenesis MoE — Co-Adaptation vs Train-Only-New-Expert",
+      "date": "2027-01-02",
+      "plane": "plastic_brain",
+      "parent": "h2_v4_contrast_floor",
+      "run_dir": "runs/brain_h5_1_growing_moe",
+      "report_file": "report.json",
+      "recipe": "experiments/brain_h5_1_growing_moe_continual.py",
+      "target_iters": 1,
+      "target_params_m": 1543.0,
+      "idle_run": true,
+      "edge_label": "Growing MoE + Null-Space Co-Adaptation",
+      "changed": {
+        "architecture": "Fixed fast-weight plasticity -> Dynamically growing zero-init residual MoE experts (Prototype Router + AlphaEdit null-space downstream trunk co-adaptation + Sleep merge/prune)"
+      },
+      "question": "Does co-adapting surrounding trunk layers in the AlphaEdit null-space alongside a newly spawned prototype-routed MoE expert beat training ONLY the newly spawned expert while blocking spurious Noisy-TV spawns?",
+      "hypothesis": "Full Neurogenesis + Null-Space Co-Adaptation beats train-only-new-expert on multi-domain generalization while holding backward & WikiText forgetting <= +0.05 and spawning 0 experts on Noisy-TV storms.",
+      "abstract": "5-arm continual shootout on Qwen2.5-1.5B (4 domains + 3 Noisy-TV storms): Frozen vs Dense Online SGD vs Naive Linear-Router MoE vs Prototype-Router Only-New-Expert vs Full Neurogenesis MoE + AlphaEdit Null-Space Trunk Co-Adaptation + Sleep Consolidation.",
+      "model_family": "Qwen2.5-1.5B + GrowingMoE",
+      "optimizer": "GrowingMoE + AlphaEdit"
+    },
+    {
+      "id": "h5_2_metacog_triggers",
+      "title": "H5.2: Internal Neuron Scan & 3-Way Metacognitive Trigger Shootout",
+      "date": "2027-01-02",
+      "plane": "plastic_brain",
+      "parent": "h5_1_growing_moe",
+      "run_dir": "runs/brain_h5_2_metacog_triggers",
+      "report_file": "report.json",
+      "recipe": "experiments/brain_h5_2_neuron_metacog_triggers.py",
+      "target_iters": 1,
+      "target_params_m": 1543.0,
+      "idle_run": true,
+      "edge_label": "Neuron Probe vs Classifier vs Intrinsic Skill",
+      "changed": {
+        "trigger": "Rule-based gate -> 3-way metacognitive trigger (SKIP / RL_REFINE / SPAWN_AND_RL) comparing sparse internal neurons vs external telemetry classifier vs intrinsic residual skill head"
+      },
+      "question": "Do selective 'solvable dissatisfaction' neurons exist inside Qwen2.5-1.5B, and how does a sparse 32-neuron probe compare against a separate telemetry classifier or intrinsic residual skill head?",
+      "hypothesis": "At least one metacognitive trigger achieves >= 0.85 held-out 3-way macro-F1 with <= 10% false-trigger rate on unsolvable Noisy-TV and already-mastered easy prompts.",
+      "abstract": "Scans Qwen2.5-1.5B layers 12/14/16/20 for selective internal neurons across (easy mastered + noisy unsolvable -> SKIP, familiar verifiable struggle -> RL_REFINE, novel verifiable rule -> SPAWN_AND_RL) and benchmarks 4 trigger architectures on a strict held-out split.",
+      "model_family": "Qwen2.5-1.5B + MetaTrigger",
+      "optimizer": "SparseProbe / Classifier / Skill"
+    },
+    {
+      "id": "h5_3_self_triggered_rl_moe",
+      "title": "H5.3: Self-Triggered Growing-MoE + Online GRPO Verifiable-Skill Machine",
+      "date": "2027-01-02",
+      "plane": "plastic_brain",
+      "parent": "h5_2_metacog_triggers",
+      "run_dir": "runs/brain_h5_3_self_triggered_rl_moe",
+      "report_file": "report.json",
+      "recipe": "experiments/brain_h5_3_self_triggered_rl_moe.py",
+      "target_iters": 1,
+      "target_params_m": 1543.0,
+      "idle_run": true,
+      "edge_label": "Self-Triggered Online GRPO + Neurogenesis",
+      "changed": {
+        "learning_loop": "Passive next-token adaptation -> Closed-loop metacognitive self-triggered Online GRPO on verifiable tasks + Neurogenesis expert spawning + Null-Space trunk co-adaptation"
+      },
+      "question": "When a model autonomously triggers Online GRPO + new MoE expert spawning ONLY when dissatisfied on verifiable tasks (ignoring mastered & noisy prompts), does it gain held-out Pass@1 across 4 sequential skills without forgetting earlier skills?",
+      "hypothesis": "Gains >= +5.0% held-out Pass@1 across 4 sequential verifiable skills with 0 spurious experts on Noisy-TV, 0 wasted RL updates on distractors, and lower backward forgetting than blind dense RL.",
+      "abstract": "Full closed-loop human-inspired active continual learner on Qwen2.5-1.5B: 4 verifiable skill families (ModArith, LogicTag, WordCipher, CodeTrace) + Easy & Noisy-TV distractors comparing Frozen vs Blind Dense RL vs Growing MoE Only-New vs Self-Triggered Growing MoE + Null-Space Co-Adaptation + Online GRPO.",
+      "model_family": "Qwen2.5-1.5B + SelfRL-MoE",
+      "optimizer": "Online GRPO + GrowingMoE"
     }
   ],
   "methods": [
+    {
+      "name": "Growing Neurogenesis MoE + Null-Space Co-Adaptation",
+      "kind": "Continual Architecture",
+      "status": "Implemented",
+      "summary": "Dynamically spawns zero-init SwiGLU residual experts with baseline-centered cosine prototype routing when a novel learnable structure appears, while co-adapting surrounding shared trunk layers strictly inside the AlphaEdit orthogonal null-space of previously mastered domains.",
+      "plus": [
+        "Exact zero perturbation to earlier domains at expert birth (W_down = 0)",
+        "Baseline-centered prototype routing defeats both cold-start and catastrophic router forgetting",
+        "Null-space trunk co-adaptation lets downstream layers read the new expert without overwriting old skills",
+        "Sleep consolidation merges near-duplicate experts and prunes unused ones"
+      ],
+      "minus": [
+        "Parameter count grows linearly with genuinely distinct skill clusters until sleep merging caps it",
+        "Prototype novelty threshold requires clean baseline-mean calibration on models with massive-activation sinks"
+      ]
+    },
+    {
+      "name": "Metacognitive Self-Triggered Online GRPO",
+      "kind": "Continual RL",
+      "status": "Implemented",
+      "summary": "Triggers Group Relative Policy Optimization (GRPO) + optional expert neurogenesis ONLY when the model detects solvable dissatisfaction (rollout disagreement + verifiable reward variance + internal neuron/telemetry trigger), skipping already-mastered and unsolvable noisy inputs.",
+      "plus": [
+        "Zero RL compute wasted on easy mastered prompts or unsolvable Noisy-TV noise",
+        "Directly tests sparse internal neuron probes vs external telemetry classifiers vs intrinsic skill heads",
+        "Explicit Schulman KL-anchored GRPO math with zero opaque RL dependencies"
+      ],
+      "minus": [
+        "Requires deterministic verifiable reward signals (code/math/rules) or reliable self-critique",
+        "Sampling G rollouts per triggered prompt adds inference overhead compared to passive forward passes"
+      ]
+    },
     {
       "name": "NorMuon + Polar Express + CWD",
       "kind": "Optimizer",
