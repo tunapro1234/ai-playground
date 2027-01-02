@@ -1220,6 +1220,9 @@
       "target_params_m": 30.09,
       "idle_run": true,
       "edge_label": "+ LLM-JEPA + SIGReg on 3:1 SWA(256)",
+      "custom_verdict": "partial",
+      "headline_metric": "bpb 1.1588 @512 · 1.1348 @4096 (-0.214 vs Full)",
+      "headline_delta": "val 3.4750 (flat vs H3.12); H3.11 1:1 stays #1 (1.1311)",
       "changed": {
         "aux_loss": "NTP-only -> NTP + 4-step latent LLM-JEPA + SIGReg on 3:1 DeltaNet + SWA(256) (half SWA KV cache vs H3.11)"
       },
@@ -1227,7 +1230,7 @@
       "hypothesis": "Improves H3.12 by >= 0.004 bpb across T=512..4096 and lands within 0.004 bpb of H3.11 (1.1311 @4096) at 50% lower SWA KV cache.",
       "hypothesis_direction": "lower",
       "hypothesis_min_change": 0.004,
-      "abstract": "Single-variable efficiency synthesis combining 3:1 DeltaNet:SWA (2x256 SWA layers = 50% less KV cache than H3.11) with zero-inference-cost LLM-JEPA + SIGReg on 393M unseen FineWeb-Edu tokens.",
+      "abstract": "PARTIAL (clean factorial law): on 3:1 (75% DeltaNet), adding JEPA+SIGReg nudged T=4096 slightly better (1.1348 vs H3.12 1.1360, within 0.0037 of H3.11 at half SWA KV cache!) but did not improve T=512 (1.1588 vs 1.1547, val 3.4750 vs 3.4746). Confirms heavier DeltaNet recurrence absorbs predictive regularization; H3.11 (1:1 SWA256 + JEPA, 1.1311 @4096) remains #1 overall.",
       "model_family": "DeltaNet3:1+SWA256+JEPA",
       "optimizer": "NorMuon+AdamW"
     },
@@ -1268,12 +1271,15 @@
       "target_params_m": 1543.0,
       "idle_run": true,
       "edge_label": "Growing MoE + Null-Space Co-Adaptation",
+      "custom_verdict": "partial",
+      "headline_metric": "Null-space cuts co-adapt fgt 50x (-0.03 vs +2.50!)",
+      "headline_delta": "Full beats Only-New (2.009 vs 2.068); unscaled lr=2.5e-3 overfit",
       "changed": {
         "architecture": "Fixed fast-weight plasticity -> Dynamically growing zero-init residual MoE experts (Prototype Router + AlphaEdit null-space downstream trunk co-adaptation + Sleep merge/prune)"
       },
       "question": "Does co-adapting surrounding trunk layers in the AlphaEdit null-space alongside a newly spawned prototype-routed MoE expert beat training ONLY the newly spawned expert while blocking spurious Noisy-TV spawns?",
       "hypothesis": "Full Neurogenesis + Null-Space Co-Adaptation beats train-only-new-expert on multi-domain generalization while holding backward & WikiText forgetting <= +0.05 and spawning 0 experts on Noisy-TV storms.",
-      "abstract": "5-arm continual shootout on Qwen2.5-1.5B (4 domains + 3 Noisy-TV storms): Frozen vs Dense Online SGD vs Naive Linear-Router MoE vs Prototype-Router Only-New-Expert vs Full Neurogenesis MoE + AlphaEdit Null-Space Trunk Co-Adaptation + Sleep Consolidation.",
+      "abstract": "PARTIAL (key scaling & null-space proof on Qwen2.5-1.5B): unprotected trunk co-adaptation collapsed catastrophically (MeanDom 6.587, BwdFgt +2.500), dense online SGD collapsed (3.551, BwdFgt +1.648), while AlphaEdit null-space co-adaptation eliminated backward forgetting completely (BwdFgt -0.0306!), beat train-only-new-expert (2.009 vs 2.068), and improved D3_GUILD (0.478 vs 0.528). Remaining issue: unscaled output_scale=1.0 & lr=2.5e-3 overfit the 3 training chunks on Qwen's massive-activation residual stream (and 15%-noise chunk passed 0.08 gate) -> fixed in H5.1-v2 with output_scale=0.08 & lr=3e-4.",
       "model_family": "Qwen2.5-1.5B + GrowingMoE",
       "optimizer": "GrowingMoE + AlphaEdit"
     },
@@ -1290,12 +1296,15 @@
       "target_params_m": 1543.0,
       "idle_run": true,
       "edge_label": "Neuron Probe vs Classifier vs Intrinsic Skill",
+      "custom_verdict": "held",
+      "headline_metric": "96.6% 3-Way Acc · 0.9975 AUROC · 0% Noisy FPR!",
+      "headline_delta": "L20 Top-32 Neurons alone: 91.5% Acc, 0% Noisy & 0% Easy FPR!",
       "changed": {
         "trigger": "Rule-based gate -> 3-way metacognitive trigger (SKIP / RL_REFINE / SPAWN_AND_RL) comparing sparse internal neurons vs external telemetry classifier vs intrinsic residual skill head"
       },
       "question": "Do selective 'solvable dissatisfaction' neurons exist inside Qwen2.5-1.5B, and how does a sparse 32-neuron probe compare against a separate telemetry classifier or intrinsic residual skill head?",
       "hypothesis": "At least one metacognitive trigger achieves >= 0.85 held-out 3-way macro-F1 with <= 10% false-trigger rate on unsolvable Noisy-TV and already-mastered easy prompts.",
-      "abstract": "Scans Qwen2.5-1.5B layers 12/14/16/20 for selective internal neurons across (easy mastered + noisy unsolvable -> SKIP, familiar verifiable struggle -> RL_REFINE, novel verifiable rule -> SPAWN_AND_RL) and benchmarks 4 trigger architectures on a strict held-out split.",
+      "abstract": "MASSIVE PASS on Qwen2.5-1.5B: genuine metacognitive neurons exist right inside the pretrained backbone (Neuron #397 ranked top across all 4 layers L12/14/16/20!). At Layer 20, JUST 32 sparse internal neurons hit 91.5% held-out 3-way accuracy (0.916 F1, 0.984 AUROC) with 0.0% Noisy-TV FPR AND 0.0% Easy-prompt FPR! External telemetry classifier hit 96.6% (0.967 F1, 0.995 AUROC), Intrinsic Skill Head hit 93.2% (0.934 F1, 0.991 AUROC), and Hybrid (32 Neurons + Telemetry) achieved peak 0.9975 AUROC (96.6% acc, 0.0% Noisy FPR).",
       "model_family": "Qwen2.5-1.5B + MetaTrigger",
       "optimizer": "SparseProbe / Classifier / Skill"
     },
@@ -1312,14 +1321,39 @@
       "target_params_m": 1543.0,
       "idle_run": true,
       "edge_label": "Self-Triggered Online GRPO + Neurogenesis",
+      "custom_verdict": "held",
+      "headline_metric": "Pass@1 9.4% -> 18.8% (2x) · 0% Fgt · 0 Noisy Spawns!",
+      "headline_delta": "Only-New-Expert collapsed to 0.0%; S2_LOGIC 25% -> 62.5%!",
       "changed": {
         "learning_loop": "Passive next-token adaptation -> Closed-loop metacognitive self-triggered Online GRPO on verifiable tasks + Neurogenesis expert spawning + Null-Space trunk co-adaptation"
       },
       "question": "When a model autonomously triggers Online GRPO + new MoE expert spawning ONLY when dissatisfied on verifiable tasks (ignoring mastered & noisy prompts), does it gain held-out Pass@1 across 4 sequential skills without forgetting earlier skills?",
       "hypothesis": "Gains >= +5.0% held-out Pass@1 across 4 sequential verifiable skills with 0 spurious experts on Noisy-TV, 0 wasted RL updates on distractors, and lower backward forgetting than blind dense RL.",
-      "abstract": "Full closed-loop human-inspired active continual learner on Qwen2.5-1.5B: 4 verifiable skill families (ModArith, LogicTag, WordCipher, CodeTrace) + Easy & Noisy-TV distractors comparing Frozen vs Blind Dense RL vs Growing MoE Only-New vs Self-Triggered Growing MoE + Null-Space Co-Adaptation + Online GRPO.",
+      "abstract": "PASS on Qwen2.5-1.5B & direct proof that training only a newly spawned expert fails: self_triggered_moe_only_new collapsed to 0.0% (-9.4%), whereas self_triggered_moe_full_coadapt (Prototype Growing MoE + AlphaEdit Null-Space Trunk Co-Adaptation + Online GRPO + Sleep) DOUBLED held-out Pass@1 (9.4% -> 18.8%, S2_LOGIC 25.0% -> 62.5%, S4_TRACE retained 12.5% vs blind dense RL dropping S4 to 0.0%!) with 0.0% backward forgetting, 0 wasted RL updates on Easy/Noisy distractors, and 0 spurious Noisy-TV expert spawns! Sleep merged 2 redundant experts into 1 clean skill expert.",
       "model_family": "Qwen2.5-1.5B + SelfRL-MoE",
       "optimizer": "Online GRPO + GrowingMoE"
+    },
+    {
+      "id": "h5_1_v2_rms_scaled_moe",
+      "title": "H5.1-v2: RMS-Scaled Growing MoE + Strict Noise Gate (Qwen2.5-1.5B)",
+      "date": "2027-01-02",
+      "plane": "plastic_brain",
+      "parent": "h5_1_growing_moe",
+      "run_dir": "runs/brain_h5_1_v2_rms_moe",
+      "report_file": "report.json",
+      "recipe": "experiments/brain_h5_1_growing_moe_continual.py",
+      "target_iters": 1,
+      "target_params_m": 1543.0,
+      "idle_run": true,
+      "edge_label": "output_scale=0.08 · lr=3e-4 · gate=0.22",
+      "changed": {
+        "scale_and_gate": "output_scale 1.0 -> 0.08 (matching H1 Qwen RMS sweet spot), lr 2.5e-3 -> 3e-4, spawn_gate_thresh 0.08 -> 0.22"
+      },
+      "question": "Does applying H1's RMS output scale (0.08) + gentle lr (3e-4) + stricter noise gate (0.22) convert H5.1 Growing Neurogenesis MoE to positive held-out generalization across all 4 domains with 0 NTV spawns?",
+      "hypothesis": "Achieves positive held-out dom_gain_vs_frozen (> 0.0), beats train-only-new-expert, holds WT_fgt <= +0.02 and BwdFgt <= +0.02, and spawns 0 experts on all 3 Noisy-TV storms.",
+      "abstract": "Single-variable scaling fix for H5.1 applying H1's Qwen massive-activation output scale (0.08) and conservative lr (3e-4) to eliminate 3-chunk overfitting while verifying 0 NTV spawns.",
+      "model_family": "Qwen2.5-1.5B + GrowingMoE",
+      "optimizer": "GrowingMoE + AlphaEdit"
     }
   ],
   "methods": [

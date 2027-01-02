@@ -104,6 +104,9 @@ def main() -> None:
     parser.add_argument("--hf-home", type=str, default="/mnt/depo1/ai-playground/hf_cache")
     parser.add_argument("--expert-rank", type=int, default=192)
     parser.add_argument("--steps-per-chunk", type=int, default=4)
+    parser.add_argument("--output-scale", type=float, default=1.0, help="Residual scale on expert outputs (e.g. 0.08 for Qwen RMS scale)")
+    parser.add_argument("--lr", type=float, default=2.5e-3, help="Learning rate for expert/trunk updates")
+    parser.add_argument("--spawn-gate-thresh", type=float, default=0.08, help="Minimum Piece 1A chunk gate to allow learning/spawning")
     parser.add_argument("--out-dir", type=str, default="runs/brain_h5_1_growing_moe")
     parser.add_argument("--device", type=str, default="cuda" if torch.cuda.is_available() else "cpu")
     args = parser.parse_args()
@@ -285,6 +288,7 @@ def main() -> None:
             sim_thresh=0.15,
             spawn_novelty_thresh=0.55,  # centered cosine novelty (massive-activation DC removed!)
             max_experts=10,
+            output_scale=args.output_scale,
             merge_cos_thresh=0.88,
         )
         brain = HookedGrowingMoEBrain(model, fwd_fn, moe_targets, cfg, trunk_coadapter=coadapter).to(device)
@@ -300,7 +304,7 @@ def main() -> None:
             if use_noise_gate:
                 dce, dh, nll_tok = qwen_probe_one_step_oos_lp(model, chs[0], device)
                 g_out = modulator.compute_chunk_gate(nll_tok, dce, dh)
-                if float(g_out["chunk_gate"]) < 0.08:
+                if float(g_out["chunk_gate"]) < args.spawn_gate_thresh:
                     continue
 
             # 2. Check novelty vs existing expert prototypes -> Neurogenesis decision!
@@ -331,7 +335,7 @@ def main() -> None:
                     brain,
                     ch,
                     train_params,
-                    lr=(3e-3 if not use_coadapt else 2.5e-3),
+                    lr=(args.lr * 1.2 if not use_coadapt else args.lr),
                     steps=args.steps_per_chunk,
                     device=device,
                     force_expert_id=(active_eid if router_mode == "prototype" else None),
